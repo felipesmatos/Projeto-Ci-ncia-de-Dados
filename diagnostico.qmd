@@ -1,6 +1,6 @@
 ---
-title: "Diagnóstico do dado bruto"
-subtitle: "Introdução à Ciência de Dados · Desafio da aula-4"
+title: "Diagnóstico Dataset PRF"
+subtitle: "Atividade Prática"
 author: "Felipe Silva, Guilherme José e Pedro Julius"
 date: today
 lang: pt-BR
