@@ -10,4 +10,6 @@ wheels/
 .venv
 
 # arquivos criados pelo script
+*.csv
 *.zip
+*.parquet

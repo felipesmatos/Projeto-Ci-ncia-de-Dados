@@ -3,8 +3,9 @@ from bs4 import BeautifulSoup
 import gdown
 import re
 import os
+import zipfile
 
-def baixar_dados_prf(ano, palavra_chave="multa"):
+def baixar_dados_prf(ano, palavra_chave):
     url_portal = "https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf"
     
     headers = {
@@ -18,6 +19,7 @@ def baixar_dados_prf(ano, palavra_chave="multa"):
     try:
         resposta = requests.get(url_portal, headers=headers)
         resposta.raise_for_status()
+
     except Exception as e:
         print(f"Erro ao acessar o portal: {e}")
         return None
@@ -45,14 +47,13 @@ def baixar_dados_prf(ano, palavra_chave="multa"):
 
      # os prints são para ter maior controle  das operações e para debug
     print(f"[{ano}] Link encontrado: {link_download}")
-    nome_arquivo = f"infracoes_prf_{ano}.zip"
+    nome_arquivo = f"{palavra_chave}_prf_{ano}.zip"
     caminho_data = os.path.join(pasta_destino, nome_arquivo)
     print(f"[{ano}] Iniciando o download de {nome_arquivo} para {caminho_data}...")
 
      # como os arquivos estão hospedados no drive, estamos utilizando a biblioteca gdown para fazer o download
     try:
         match = re.search(r'/d/([a-zA-Z0-9_-]+)', link_download)
-        
         if match:
             id_arquivo = match.group(1)
             gdown.download(id=id_arquivo, output=caminho_data, quiet=False)
@@ -60,6 +61,21 @@ def baixar_dados_prf(ano, palavra_chave="multa"):
             gdown.download(url=link_download, output=caminho_data, quiet=False)
             
         print(f"[{ano}] Download finalizado: {caminho_data}\n")
+
+        if caminho_data.endswith('.zip'):
+            print(f"[{ano}] Descompactando {nome_arquivo}...")
+
+            try:
+                with zipfile.ZipFile(caminho_data, 'r') as zip_ref:
+                    zip_ref.extractall(pasta_destino)
+                print(f"[{ano}] Arquivos extraídos com sucesso em: {pasta_destino}\n")
+
+                os.remove(caminho_data)
+                print(f"[{ano}] Arquivo original '{nome_arquivo}' apagado com sucesso.\n")
+
+            except zipfile.BadZipFile:
+                print(f"[{ano}] Erro: {nome_arquivo}\n")
+
         return caminho_data
     
     except Exception as e:
@@ -67,7 +83,7 @@ def baixar_dados_prf(ano, palavra_chave="multa"):
         return None
 
 
-anos_desejados = [2023, 2024]
+anos_desejados = [2025]
 
 for ano in anos_desejados:
     baixar_dados_prf(ano, palavra_chave="acidentes")
