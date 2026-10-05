@@ -9,12 +9,6 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 import gdown
-<<<<<<< Updated upstream
-import re
-import os
-
-def baixar_dados_prf(ano, palavra_chave="multa"):
-=======
 
 # Identificador da ocorrência na base da PRF. Uma linha com o mesmo id
 # já gravada é a mesma ocorrência e não é reescrita.
@@ -97,7 +91,6 @@ def _incorporar_extraidos(pasta_extraida: Path, pasta_destino: Path, chave: str)
 
 
 def baixar_dados_prf(ano, palavra_chave, chave_idempotencia=CHAVE_IDEMOTENCIA):
->>>>>>> Stashed changes
     url_portal = "https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf"
 
     headers = {
@@ -139,29 +132,10 @@ def baixar_dados_prf(ano, palavra_chave, chave_idempotencia=CHAVE_IDEMOTENCIA):
 
     # os prints são para ter maior controle das operações e para debug
     print(f"[{ano}] Link encontrado: {link_download}")
-<<<<<<< Updated upstream
-    nome_arquivo = f"infracoes_prf_{ano}.zip"
-    caminho_data = os.path.join(pasta_destino, nome_arquivo)
-    print(f"[{ano}] Iniciando o download de {nome_arquivo} para {caminho_data}...")
-=======
     nome_arquivo = f"{palavra_chave}_prf_{ano}.zip"
->>>>>>> Stashed changes
 
     # como os arquivos estão hospedados no drive, estamos utilizando a biblioteca gdown para fazer o download
     try:
-<<<<<<< Updated upstream
-        match = re.search(r'/d/([a-zA-Z0-9_-]+)', link_download)
-        
-        if match:
-            id_arquivo = match.group(1)
-            gdown.download(id=id_arquivo, output=caminho_data, quiet=False)
-        else:
-            gdown.download(url=link_download, output=caminho_data, quiet=False)
-            
-        print(f"[{ano}] Download finalizado: {caminho_data}\n")
-        return caminho_data
-    
-=======
         with tempfile.TemporaryDirectory() as tmp:
             caminho_data = os.path.join(tmp, nome_arquivo)
             print(f"[{ano}] Iniciando o download de {nome_arquivo}...")
@@ -190,18 +164,13 @@ def baixar_dados_prf(ano, palavra_chave, chave_idempotencia=CHAVE_IDEMOTENCIA):
 
         return str(pasta_destino)
 
->>>>>>> Stashed changes
     except Exception as e:
         print(f"[{ano}] Erro durante o download com gdown: {e}\n")
         return None
 
 
-<<<<<<< Updated upstream
-anos_desejados = [2023, 2024]
-=======
 if __name__ == "__main__":
     anos_desejados = [2025]
->>>>>>> Stashed changes
 
     for ano in anos_desejados:
         baixar_dados_prf(ano, palavra_chave="acidentes", chave_idempotencia=CHAVE_IDEMOTENCIA)
