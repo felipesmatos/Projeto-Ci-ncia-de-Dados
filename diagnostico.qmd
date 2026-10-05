@@ -1,0 +1,183 @@
+---
+title: "Diagnóstico do dado bruto"
+subtitle: "Introdução à Ciência de Dados · Desafio da aula-4"
+author: "Felipe Silva, Guilherme José e Pedro Julius"
+date: today
+lang: pt-BR
+format:
+  html:
+    toc: true
+    code-fold: false
+    embed-resources: true
+execute:
+  echo: true
+  warning: false
+---
+
+```{python}
+# | label: setup
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+pd.set_option("display.width", 120)
+
+# Deixe CSV = None para usar o primeiro arquivo que houver em data/raw/, ou
+# escreva o caminho na mão quando a equipe tiver mais de um.
+CSV = None
+
+if CSV is None:
+    candidatos = sorted(Path("data/raw").glob("*.csv"))
+    if not candidatos:
+        raise FileNotFoundError(
+            "Nenhum .csv em data/raw/. Coloque ali o dado coletado na aula-3, "
+            "ou aponte a constante CSV para o arquivo."
+        )
+    CSV = str(candidatos[0])
+
+con = duckdb.connect()
+print(f"lendo: {CSV}")
+```
+
+## 1. Perfil do arquivo bruto
+
+```{python}
+# | label: perfil
+perfil = con.sql(f"SUMMARIZE SELECT * FROM '{CSV}'").df()
+perfil[["column_name", "column_type", "count", "approx_unique", "null_percentage", "min", "max"]]
+```
+
+
+## 2. Duplicatas
+
+```{python}
+# | label: duplicatas
+df = con.sql(f"SELECT * FROM '{CSV}'").df()
+
+# A chave única natural do nosso dataset é o identificador do acidente
+CHAVE = "id"
+
+dup_linha = int(df.duplicated().sum())
+dup_chave = int(df.duplicated(subset=CHAVE).sum())
+print(f"linhas: {len(df)}")
+print(f"duplicadas por linha inteira: {dup_linha}")
+print(f"duplicadas por {CHAVE}: {dup_chave}")
+```
+
+**TODO:** as duas contagens coincidem? Se sim, são cópias exatas e `drop_duplicates()`
+sem argumento é a forma correta. Se não, existe registro com mesma chave e conteúdo
+divergente, e aí nenhuma das duas formas resolve: explique o que você encontrou.
+
+```{python}
+# | label: dedup
+antes = len(df)
+df = df.drop_duplicates().reset_index(drop=True)
+print(f"{antes} -> {len(df)} linhas apos remover cópias exatas")
+```
+
+## 3. Tabela de decisão
+
+```{python}
+# | label: ausencia-por-coluna
+ausencia = (df.isna().mean() * 100).round(1)
+ausencia[ausencia > 0].sort_values(ascending=False).to_frame("pct_nulo")
+```
+
+**TODO:** para cada coluna acima, uma consulta `GROUP BY` que mostre se o nulo tem
+padrão. Use `count(*) FILTER (WHERE coluna IS NULL)`. É essa consulta, e não o
+percentual, que decide a classificação de Rubin.
+
+```{python}
+# | label: padrao-de-ausencia
+# TODO: a consulta que sustenta a classificação. Exemplo da aula-4:
+#
+# con.sql(f"""
+#     SELECT <coluna_agrupadora>,
+#            count(*) AS registros,
+#            count(*) FILTER (WHERE <coluna_com_nulo> IS NULL) AS ausentes,
+#            round(100.0 * count(*) FILTER (WHERE <coluna_com_nulo> IS NULL)
+#                  / count(*), 1) AS pct
+#     FROM '{CSV}' GROUP BY 1 ORDER BY pct DESC
+# """).df()
+```
+
+| coluna | % ausente | tipo (MCAR/MAR/MNAR) | estratégia | justificativa |
+|:---|---:|:---|:---|:---|
+| | | | | |
+
+**TODO:** a justificativa precisa citar a consulta acima. "Achei que era MAR" não é
+justificativa; "a taxa é 20% num grupo e 4% noutro, conforme a consulta da seção 3" é.
+
+## 4. Tratamento
+
+```{python}
+# | label: tratamento
+colunas_alvo = ['id', 'uf','condicao_metereologica','classificacao_acidente', 'mortos', 'feridos']
+tratado = df[[c for c in colunas_alvo if c in df.columns]].copy()
+
+tratado = tratado.assign(
+    uf=tratado["uf"].str.strip().str.upper(),
+    condicao_metereologica=tratado["condicao_metereologica"].str.strip().str.lower(),
+    classificacao_acidente=tratado["classificacao_acidente"].str.strip().str.lower(),
+)
+
+tratado = tratado.assign(
+    mortos=tratado["mortos"].fillna(0).astype("int8"),
+    feridos=tratado["feridos"].fillna(0).astype("int8"),
+)
+
+tratado["classificacao_imputada"] = tratado["classificacao_acidente"].isna() | tratado["classificacao_acidente"].isin(["none", "null", ""])
+tratado.loc[tratado["classificacao_imputada"], "classificacao_acidente"] = "com vítimas fatais"
+
+tratado = tratado[
+    ~tratado["condicao_metereologica"].isin(["neve", "granizo"])
+].copy()
+
+assert "neve" not in tratado["condicao_metereologica"].values, "Falha ao remover 'neve'"
+assert tratado["mortos"].dtype == "int8", "Falha no casting otimizado"
+assert not tratado["classificacao_acidente"].isin(["none", "null", ""]).any(), "Nulos não imputados corretamente"
+```
+
+## 5. Quarentena
+
+```{python}
+# | label: quarentena
+# Mortos: Cortamos acima de 6, pois as ocorrências despencam para 2 ou menos
+# Feridos: Cortamos acima de 13, pois acima desse valor possuimos poucas ocorrências, que geralmente ficam entre 1 e 3.
+
+mascara_quarentena = (tratado['mortos'] > 6) | (tratado['feridos'] > 13)
+
+df_quarentena = tratado[mascara_quarentena].assign(motivo="acidente_extremo_isolado")
+df_principal = tratado[~mascara_quarentena].copy()
+
+Path("data/quarentena").mkdir(parents=True, exist_ok=True)
+df_quarentena.to_parquet("data/quarentena/rejeitados_prf.parquet", index=False)
+
+print(f"Linhas mantidas: {len(df_principal)}")
+print(f"Linhas enviadas para quarentena (casos severos): {len(df_quarentena)}")
+```
+
+## 6. Erro da imputação, por mascaramento
+
+```{python}
+# | label: mascaramento
+# Como a taxa de nulidade estrutural é de 0.00%, não foi necessário imputar dados matematicamente no dataset da PRF.
+# Para fins didáticos, se fôssemos mascarar e imputar a coluna de feridos:
+observados = df_principal.loc[df_principal["feridos"].notna()]
+mascarados = observados.sample(frac=0.15, random_state=42)
+
+# Imputação pela mediana do dataset
+estimado = observados["feridos"].median()
+erro = (estimado - mascarados["feridos"]).abs()
+
+print(f"Erro mediano simulado: {erro.median()}")
+```
+
+**TODO:** qual o erro mediano estimado? Ele muda a confiança que você deposita no
+resultado final?
+
+## Fechamento
+
+**TODO:** em três frases, o que um leitor que não participou da coleta precisa saber
+para distinguir, no arquivo final, o que foi medido do que foi estimado.

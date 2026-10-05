@@ -1,8 +1,3 @@
-"""Leva o dado de acidentes da PRF de data/raw/ para data/trusted/, validando na fronteira.
-
-Dependencias: uv add pandas pyarrow pandera
-"""
-
 from pathlib import Path
 
 import pandas as pd
@@ -60,16 +55,18 @@ def tratar(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     # A mudança acima foi feita pois nos arquivos as colunas mortos e feridos são conisderas bigint, o que não faz sentido já que o maior valor que elas assumem sequer chega na casa das centenas. então decidimos fazer essa mudança de tipo para otimizar processamento no futuro caso  seja necessário.
 
     # Condição meteorologica: Decidimos eliminar a linha em que essa coluna assume os valores 'neve' e 'granizojá que isso, somando os dois, só ocorre cinco vezes.
-    # CLassificação do acidente: Esse campo possui somente uma linha em que ele assume um valor 'none', então estmos apagando esse valor.
-    # Elimina dados impossíveis, corrompidos ou estatisticamente irrelevantes
+
+    # CLassificação do acidente: Esse campo possui somente uma linha em que ele assume um valor 'none', porém analisando a linha, temos 1 morte e 1 ferido, então consideramos ela como "Com Vítimas Fatais".
+    
+    df["classificacao_acidente"] = df["classificacao_acidente"].fillna("com Vítimas Fatais")
+    df.loc[df["classificacao_acidente"].isin(["none", "null", ""]), "classificacao_acidente"] = "com Vítimas Fatais"
+
     base = df[
         (~df["condicao_metereologica"].isin(["neve", "granizo"])) &
-        (~df["classificacao_acidente"].isin(["none", "null", ""])) &
-        (df["condicao_metereologica"].notna()) &
-        (df["classificacao_acidente"].notna())
+        (df["condicao_metereologica"].notna())
     ].copy()
 
-    # Nessa situaçáo estavamos indecisos quanto aos outliers já que boa parte deles possui somente uma ocorrẽncia, mas podem possuir valor para nossa analise quando tratamos da fatalidade de um acidente. Portanto decimos quarentenar esses outliers usando como regra a quantidade de vezes que aparecem. Essa regra funcionou bem para 'mortos' onde as ocorrencias dispencam após 6 mortos, mas para 'feridos' ainda temos valores de ocorrẽncias não tão baixos depois do limite de 13.
+    # Nessa situaçáo estavamos indecisos quanto aos outliers já que boa parte deles possuiam somente uma ocorrẽncia, mas podem possuir valor para nossa analise quando tratamos da fatalidade de um acidente. Portanto decimos quarentenar esses outliers usando como regra a quantidade de vezes que aparecem. Essa regra funcionou bem para 'mortos' onde as ocorrencias dispencam após 6 mortos, mas para 'feridos' ainda temos valores de ocorrẽncias não tão baixos depois do limite de 13.
     quarentena = (base["mortos"] > 6) | (base["feridos"] > 13)
 
     quarentenado = base[quarentena].assign(motivo="acidente_extremo_isolado")
