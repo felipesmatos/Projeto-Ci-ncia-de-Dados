@@ -97,11 +97,10 @@ def validar(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def main() -> None:
-    tratado, quarentena_regras = tratar(higienizar(carregar(DIR_RAW)))
-    aprovado, reprovado_contrato = validar(tratado)
+    tratado, quarentena = tratar(higienizar(carregar(DIR_RAW)))
+    aprovado, reprovado = validar(tratado)
 
-    # Une a quarentena das regras de negócio com os erros estruturais pegos pelo Pandera
-    rejeitado = pd.concat([quarentena_regras, reprovado_contrato], ignore_index=True)
+    rejeitado = pd.concat([quarentena, reprovado], ignore_index=True)
     rejeitado["detectado_em"] = pd.Timestamp.now(tz="UTC")
 
     TRUSTED.parent.mkdir(parents=True, exist_ok=True)
