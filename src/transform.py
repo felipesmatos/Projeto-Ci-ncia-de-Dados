@@ -22,6 +22,9 @@ def sem_vitimas_implica_zero(df: pd.DataFrame) -> pd.Series:
 CONTRATO = DataFrameSchema(
     columns={
         "id": Column(int, nullable=False, unique=True),
+        # A estrela do gold e o corte temporal da exploração saem da trusted.
+        # Sem o dia aqui, a dimensão de data teria de voltar no CSV bruto.
+        "data_inversa": Column(pa.DateTime, nullable=False),
         "uf": Column(str, nullable=False),
         "condicao_metereologica": Column(str, nullable=False),
         "classificacao_acidente": Column(str, nullable=False),
@@ -45,17 +48,28 @@ def carregar(diretorio: Path) -> pd.DataFrame:
     df = pd.read_csv(candidatos[0], encoding="latin1", sep=";")
     return df.drop_duplicates().reset_index(drop=True)
 
-# Para nosso df ignoramos a função ler_data() disposta no exemplo, já que não teremos valores que precisem ajustar seus formatos.
-
 def higienizar(df: pd.DataFrame) -> pd.DataFrame:
     colunas_alvo = [
-        'id', 'uf', 'condicao_metereologica', 
-        'classificacao_acidente', 'mortos', 'feridos'
+        "id",
+        "data_inversa",
+        "uf",
+        "condicao_metereologica",
+        "classificacao_acidente",
+        "mortos",
+        "feridos",
     ]
-    # Filtramos mantendo apenas as colunas que definimos
-    df_higienizado = df[[c for c in colunas_alvo if c in df.columns]].copy()
-    
+    ausentes = [c for c in colunas_alvo if c not in df.columns]
+    if ausentes:
+        raise SystemExit(f"coluna ausente no CSV: {', '.join(ausentes)}")
+
+    # Filtramos mantendo apenas as colunas que definimos.
+    # data_inversa no DATATRAN vem como AAAA-MM-DD. Dia inválido vira nulo
+    # e o contrato manda a linha para a quarentena.
+    df_higienizado = df[colunas_alvo].copy()
     return df_higienizado.assign(
+        data_inversa=pd.to_datetime(
+            df_higienizado["data_inversa"], errors="coerce"
+        ).dt.normalize(),
         uf=df_higienizado["uf"].str.strip().str.upper(),
         condicao_metereologica=df_higienizado["condicao_metereologica"].str.strip().str.lower(),
         classificacao_acidente=df_higienizado["classificacao_acidente"].str.strip().str.lower(),

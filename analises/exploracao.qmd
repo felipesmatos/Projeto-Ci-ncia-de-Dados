@@ -1,0 +1,480 @@
+---
+title: "Exploração dos acidentes da PRF"
+subtitle: "Etapa 2 — parte guardada, perguntas e hipóteses"
+author: "Felipe Silva, Guilherme José e Pedro Julius"
+date: today
+lang: pt-BR
+format:
+  html:
+    toc: true
+    code-fold: false
+    embed-resources: true
+execute:
+  echo: true
+  warning: false
+---
+
+```{python}
+# | label: setup
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+pd.set_option("display.width", 140)
+pd.set_option("display.max_rows", 80)
+pd.set_option("display.max_columns", 20)
+
+TRUSTED = Path("data/trusted/acidentes_prf2025.parquet")
+QUARENTENA = Path("data/quarentena/rejeitados_prf2025.parquet")
+# Último mês do arquivo. Definido antes da varredura.
+CORTE = "2025-12-01"
+
+if not TRUSTED.exists():
+    raise FileNotFoundError(
+        "Trusted ausente. Rode src/transform.py antes de renderizar a exploração."
+    )
+
+df = pd.read_parquet(TRUSTED)
+df["data_inversa"] = pd.to_datetime(df["data_inversa"])
+
+con = duckdb.connect()
+con.register("trusted", df)
+con.sql(f"""
+    CREATE VIEW acidentes AS
+    SELECT * FROM trusted
+    WHERE data_inversa < DATE '{CORTE}'
+""")
+con.sql("""
+    CREATE VIEW base AS
+    SELECT
+        id,
+        data_inversa,
+        uf,
+        condicao_metereologica,
+        classificacao_acidente,
+        mortos,
+        feridos,
+        classificacao_acidente <> 'sem vítimas' AS com_vitimas
+    FROM acidentes
+""")
+con.sql("""
+    CREATE VIEW vitimas AS
+    SELECT * FROM base
+    WHERE com_vitimas
+""")
+```
+
+## 1. Preparação: a parte guardada
+
+A trusted tem `data_inversa`, então o corte é no tempo. Dezembro de 2025 fica guardado. A exploração usa janeiro a novembro, sempre pelas views `acidentes`, `base` e `vitimas`. As três excluem o mês guardado. Dezembro não entra na varredura e não entra na tabela de hipóteses. É o mês que pode confirmar ou derrubar essas previsões depois. O corte é o último mês do arquivo, escolhido antes de ver a comparação entre chuva e sol.
+
+```{python}
+# | label: corte
+total = con.sql("SELECT count(*) FROM trusted").fetchone()[0]
+exploracao = con.sql("SELECT count(*) FROM acidentes").fetchone()[0]
+print(f"trusted: {total}")
+print(f"exploração, até 2025-11-30: {exploracao}")
+print(f"parte guardada, dezembro de 2025: {total - exploracao}")
+print(f"views: acidentes={exploracao}, base={con.sql('SELECT count(*) FROM base').fetchone()[0]}, vitimas={con.sql('SELECT count(*) FROM vitimas').fetchone()[0]}")
+```
+
+A contagem de dezembro é só o tamanho do corte. Nenhuma coluna da parte guardada é lida daqui em diante.
+
+## 2. Perguntas
+
+Escritas antes da varredura. Podem estar erradas. A seção 3 é que olha o dado, e só o dado de janeiro a novembro.
+
+1. **Existem mais acidentes com vítimas na chuva do que no sol?** Colunas: `condicao_metereologica`, `classificacao_acidente`. Expectativa: em contagem, o sol tem mais acidentes com vítimas, porque a maior parte dos deslocamentos ocorre com tempo bom. A proporção de acidentes com vítimas deve ser maior na chuva.
+
+2. **O acidente em chuva mata e fere mais do que o acidente em sol?** Colunas: `condicao_metereologica`, `mortos`, `feridos`. Expectativa: a média de mortos e a média de feridos por acidente são maiores na chuva do que no sol.
+
+3. **A UF muda a comparação entre chuva e sol?** Colunas: `uf`, `condicao_metereologica`, `classificacao_acidente`. Expectativa: a taxa de acidentes com vítimas na chuva supera a do sol na maior parte das UFs, com folga maior no Sul.
+
+## 3. Varredura
+
+A ordem é a da aula: cada coluna sozinha e, para cada pergunta, duas colunas, uma terceira e a tabela cruzada. Dezembro não aparece nas tabelas porque as views o excluem. Não é mês sem acidente na fonte.
+
+### 3.1 Cada coluna sozinha
+
+```{python}
+# | label: coluna-sozinha
+perfil = con.sql("SUMMARIZE SELECT * FROM acidentes").df()
+perfil[["column_name", "column_type", "count", "approx_unique", "null_percentage", "min", "max"]]
+```
+
+```{python}
+# | label: coluna-mes
+print("data_inversa, por mês, na view acidentes")
+con.sql("""
+    SELECT month(data_inversa) AS mes, count(*) AS acidentes
+    FROM acidentes
+    GROUP BY 1
+    ORDER BY 1
+""").df()
+```
+
+```{python}
+# | label: coluna-categorias
+for coluna in ("uf", "condicao_metereologica", "classificacao_acidente", "mortos", "feridos"):
+    print(coluna)
+    print(
+        con.sql(f"""
+            SELECT {coluna} AS valor, count(*) AS acidentes
+            FROM base
+            GROUP BY 1
+            ORDER BY acidentes DESC, valor
+        """).df().to_string(index=False)
+    )
+    print()
+```
+
+`id` fica no `SUMMARIZE`: é a chave da ocorrência, uma linha por valor. Listar os identificadores não muda a pergunta.
+
+### 3.2 Pergunta 1 — chuva, sol e vítimas
+
+Duas colunas: condição e classificação.
+
+```{python}
+# | label: p1-duas
+p1_duas = con.sql("""
+    SELECT condicao_metereologica,
+           classificacao_acidente,
+           count(*) AS acidentes
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+""").df()
+p1_duas
+```
+
+Terceira coluna: a UF.
+
+```{python}
+# | label: p1-terceira
+p1_terceira = con.sql("""
+    SELECT uf,
+           condicao_metereologica,
+           count(*) AS acidentes,
+           count(*) FILTER (WHERE com_vitimas) AS com_vitimas
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+""").df()
+p1_terceira
+```
+
+Tabela cruzada: classificação nas colunas de chuva e sol, com a taxa de vítimas.
+
+```{python}
+# | label: p1-cruzada
+p1_cruzada = con.sql("""
+    SELECT classificacao_acidente,
+           count(*) FILTER (WHERE condicao_metereologica = 'chuva') AS chuva,
+           count(*) FILTER (WHERE condicao_metereologica = 'sol') AS sol
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1
+    ORDER BY 1
+""").df()
+print(p1_cruzada.to_string(index=False))
+print()
+leitura = con.sql("""
+    SELECT condicao_metereologica,
+           count(*) AS acidentes,
+           count(*) FILTER (WHERE com_vitimas) AS com_vitimas,
+           round(100.0 * count(*) FILTER (WHERE com_vitimas) / count(*), 2) AS taxa
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1
+    ORDER BY 1
+""").df()
+print(leitura.to_string(index=False))
+chuva = leitura.set_index("condicao_metereologica").loc["chuva"]
+sol = leitura.set_index("condicao_metereologica").loc["sol"]
+print()
+print(
+    "Leitura: na exploração, "
+    f"chuva tem {int(chuva.com_vitimas)} acidentes com vítimas "
+    f"({chuva.taxa}% de {int(chuva.acidentes)}) e "
+    f"sol tem {int(sol.com_vitimas)} ({sol.taxa}% de {int(sol.acidentes)})."
+)
+```
+
+A linha `Leitura` sai da view `base`. Dezembro não entra.
+
+Na varredura, a expectativa da seção 2 não se confirma. Em contagem, a chuva tem mais acidentes com vítimas (4.697) do que o sol (3.318). A taxa vai no outro sentido: 83,46% na chuva e 88,03% no sol. O rótulo `sol` não é o grosso do arquivo. De janeiro a novembro, `céu claro` sozinho tem 42.275 ocorrências. A pergunta continua sendo chuva contra sol, que é o par declarado na Etapa 1.
+
+### 3.3 Pergunta 2 — mortos e feridos
+
+Duas colunas: condição e mortos.
+
+```{python}
+# | label: p2-duas
+p2_duas = con.sql("""
+    SELECT condicao_metereologica,
+           count(*) AS acidentes,
+           sum(mortos) AS mortos,
+           round(avg(mortos), 4) AS media_mortos
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1
+    ORDER BY 1
+""").df()
+p2_duas
+```
+
+Terceira coluna: feridos.
+
+```{python}
+# | label: p2-terceira
+p2_terceira = con.sql("""
+    SELECT condicao_metereologica,
+           round(avg(mortos), 4) AS media_mortos,
+           round(avg(feridos), 4) AS media_feridos,
+           sum(mortos) AS mortos,
+           sum(feridos) AS feridos
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1
+    ORDER BY 1
+""").df()
+p2_terceira
+```
+
+Tabela cruzada, agora na view `vitimas`: entre os acidentes que já têm vítima, classificação contra condição.
+
+```{python}
+# | label: p2-cruzada
+p2_cruzada = con.sql("""
+    SELECT classificacao_acidente,
+           condicao_metereologica,
+           count(*) AS acidentes,
+           round(avg(mortos), 4) AS media_mortos,
+           round(avg(feridos), 4) AS media_feridos
+    FROM vitimas
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+""").df()
+print(p2_cruzada.to_string(index=False))
+print()
+medias = p2_terceira.set_index("condicao_metereologica")
+print(
+    "Leitura: na exploração, a média de mortos é "
+    f"{medias.loc['chuva', 'media_mortos']} na chuva e "
+    f"{medias.loc['sol', 'media_mortos']} no sol; "
+    "a média de feridos é "
+    f"{medias.loc['chuva', 'media_feridos']} na chuva e "
+    f"{medias.loc['sol', 'media_feridos']} no sol."
+)
+```
+
+Na varredura, as duas médias são maiores na chuva, como a expectativa dizia, e a diferença é pequena: mortos 0,0734 contra 0,0698, feridos 1,213 contra 1,1778. Entre os acidentes que já têm vítima, o caso fatal na chuva também fica um pouco acima do sol nas duas médias. Dezembro cabe nessa folga.
+
+### 3.4 Pergunta 3 — a UF entra na comparação
+
+Duas colunas: UF e condição.
+
+```{python}
+# | label: p3-duas
+p3_duas = con.sql("""
+    SELECT uf,
+           condicao_metereologica,
+           count(*) AS acidentes
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+""").df()
+p3_duas
+```
+
+Terceira coluna: o indicador de vítimas, ainda aberto por UF e condição.
+
+```{python}
+# | label: p3-terceira
+p3_terceira = con.sql("""
+    SELECT uf,
+           condicao_metereologica,
+           count(*) AS acidentes,
+           count(*) FILTER (WHERE com_vitimas) AS com_vitimas,
+           round(100.0 * count(*) FILTER (WHERE com_vitimas) / count(*), 2) AS taxa
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+""").df()
+p3_terceira
+```
+
+Tabela cruzada: uma linha por UF, chuva contra sol.
+
+```{python}
+# | label: p3-cruzada
+p3_cruzada = con.sql("""
+    SELECT uf,
+           count(*) FILTER (WHERE condicao_metereologica = 'chuva') AS chuva,
+           count(*) FILTER (WHERE condicao_metereologica = 'sol') AS sol,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica = 'chuva' AND com_vitimas
+               ) / nullif(count(*) FILTER (WHERE condicao_metereologica = 'chuva'), 0),
+               2
+           ) AS taxa_chuva,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica = 'sol' AND com_vitimas
+               ) / nullif(count(*) FILTER (WHERE condicao_metereologica = 'sol'), 0),
+               2
+           ) AS taxa_sol
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY uf
+    ORDER BY uf
+""").df()
+print(p3_cruzada.to_string(index=False))
+ambos = p3_cruzada.dropna(subset=["taxa_chuva", "taxa_sol"])
+chuva_maior = int((ambos["taxa_chuva"] > ambos["taxa_sol"]).sum())
+print()
+print(
+    f"Leitura: em {chuva_maior} de {len(ambos)} UFs com os dois climas, "
+    "a taxa de vítimas na chuva é maior que no sol."
+)
+```
+
+Na varredura, a expectativa não se confirma. A taxa da chuva é maior em 5 das 27 UFs: MG, MT, PE, RN e RR. Nas outras 22, a taxa do sol é maior. No Sul, SC, PR e RS ficam com o sol acima da chuva. PE decide por menos de um ponto percentual (81,00% contra 80,93%).
+
+## 4. Quarentena
+
+O `transform.py` grava `data/quarentena/rejeitados_prf2025.parquet`. Estas linhas não estão na trusted e não entram nas views. A releitura só confere o que foi afastado e por quê.
+
+```{python}
+# | label: quarentena
+if not QUARENTENA.exists():
+    raise FileNotFoundError(
+        "Quarentena ausente. Rode src/transform.py. Sem o arquivo, este render falha."
+    )
+
+rejeitados = pd.read_parquet(QUARENTENA)
+print(f"linhas: {len(rejeitados)}")
+print(rejeitados["motivo"].value_counts().to_string())
+print()
+print(rejeitados[["mortos", "feridos"]].describe().to_string())
+print()
+print(
+    "A quarentena desta carga é o corte de acidente extremo "
+    "(mortos > 6 ou feridos > 13), não um buraco de ausência. "
+    "Ela fica fora da exploração e fora do gold."
+)
+```
+
+## 5. Hipóteses a confirmar
+
+Uma linha por pergunta. A previsão descreve dezembro de 2025, que esta seção não consulta. O número citado é o da exploração, para a Etapa 3 saber o que foi visto aqui. A parte guardada confirma a previsão ou a derruba.
+
+```{python}
+# | label: hipoteses
+clima = con.sql("""
+    SELECT condicao_metereologica,
+           count(*) AS acidentes,
+           count(*) FILTER (WHERE com_vitimas) AS com_vitimas,
+           round(100.0 * count(*) FILTER (WHERE com_vitimas) / count(*), 2) AS taxa,
+           round(avg(mortos), 4) AS media_mortos,
+           round(avg(feridos), 4) AS media_feridos
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY 1
+""").df().set_index("condicao_metereologica")
+
+ufs = con.sql("""
+    SELECT uf,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica = 'chuva' AND com_vitimas
+               ) / nullif(count(*) FILTER (WHERE condicao_metereologica = 'chuva'), 0),
+               2
+           ) AS taxa_chuva,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica = 'sol' AND com_vitimas
+               ) / nullif(count(*) FILTER (WHERE condicao_metereologica = 'sol'), 0),
+               2
+           ) AS taxa_sol
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol')
+    GROUP BY uf
+""").df().dropna(subset=["taxa_chuva", "taxa_sol"])
+
+n_ufs = len(ufs)
+n_chuva_maior = int((ufs["taxa_chuva"] > ufs["taxa_sol"]).sum())
+
+def direcao(maior: bool, quando_sim: str, quando_nao: str) -> str:
+    return quando_sim if maior else quando_nao
+
+previsoes = pd.DataFrame(
+    [
+        {
+            "pergunta": "1. mais acidentes com vítimas na chuva do que no sol?",
+            "visto na exploração": (
+                f"chuva {int(clima.loc['chuva', 'com_vitimas'])} com vítimas "
+                f"({clima.loc['chuva', 'taxa']}%); "
+                f"sol {int(clima.loc['sol', 'com_vitimas'])} "
+                f"({clima.loc['sol', 'taxa']}%)"
+            ),
+            "previsao para dezembro de 2025": direcao(
+                clima.loc["chuva", "taxa"] > clima.loc["sol", "taxa"],
+                "A taxa de acidentes com vítimas na chuva continua maior que no sol.",
+                "A taxa de acidentes com vítimas na chuva não supera a do sol.",
+            ),
+        },
+        {
+            "pergunta": "2. chuva mata e fere mais por acidente?",
+            "visto na exploração": (
+                f"média de mortos chuva {clima.loc['chuva', 'media_mortos']} "
+                f"e sol {clima.loc['sol', 'media_mortos']}; "
+                f"média de feridos chuva {clima.loc['chuva', 'media_feridos']} "
+                f"e sol {clima.loc['sol', 'media_feridos']}"
+            ),
+            "previsao para dezembro de 2025": direcao(
+                clima.loc["chuva", "media_mortos"] > clima.loc["sol", "media_mortos"]
+                and clima.loc["chuva", "media_feridos"] > clima.loc["sol", "media_feridos"],
+                "A média de mortos e a média de feridos continuam maiores na chuva do que no sol.",
+                "Média de mortos e média de feridos não ficam, as duas, maiores na chuva.",
+            ),
+        },
+        {
+            "pergunta": "3. a UF muda a comparação?",
+            "visto na exploração": (
+                f"a taxa da chuva é maior em {n_chuva_maior} de {n_ufs} UFs "
+                "com os dois climas"
+            ),
+            "previsao para dezembro de 2025": direcao(
+                n_chuva_maior > n_ufs / 2,
+                "Na maioria das UFs com ao menos um acidente em cada clima, a taxa de vítimas na chuva continua maior que no sol.",
+                "A taxa de vítimas na chuva não fica maior que a do sol na maioria das UFs com os dois climas.",
+            ),
+        },
+    ]
+)
+previsoes
+```
+
+A tabela acima é a hipótese. Ela lê a view `base` e escreve o que dezembro teria de repetir. Dezembro não é consultado.
+
+| pergunta | previsão para dezembro de 2025 | o que derruba |
+|---|---|---|
+| 1 | A taxa de acidentes com vítimas na chuva não supera a do sol. Na exploração: 83,46% e 88,03%. | A taxa da chuva ficar acima da do sol. A contagem absoluta não entra nesta previsão: na exploração a chuva já tem mais acidentes com vítimas (4.697 contra 3.318) e a taxa mesmo assim é menor. |
+| 2 | A média de mortos e a média de feridos continuam maiores na chuva. Na exploração: mortos 0,0734 contra 0,0698; feridos 1,213 contra 1,1778. | Uma das duas médias na chuva ficar menor ou igual à do sol. A diferença é pequena. |
+| 3 | A taxa da chuva não fica maior que a do sol na maioria das UFs com os dois climas. Na exploração isso ocorreu em 5 de 27 (MG, MT, PE, RN e RR). | A chuva superar o sol em mais da metade dessas UFs. |
+
+## 6. Perguntas para depois
+
+Uma linha cada. Não são investigadas aqui.
+
+- A fase do dia altera a taxa de vítimas na chuva?
+- O tipo de acidente, saída de pista ou colisão, explica a diferença entre chuva e sol?
+- A BR muda essa comparação dentro da mesma UF?
+- `céu claro` se comporta como `sol` na taxa de vítimas, ou é outra coisa?
