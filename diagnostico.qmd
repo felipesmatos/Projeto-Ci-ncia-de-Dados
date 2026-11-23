@@ -36,6 +36,13 @@ if CSV is None:
         )
     CSV = str(candidatos[0])
 
+caminho = Path(CSV).as_posix()
+# O arquivo da PRF é Latin-1 e separado por ';'. NA e N/A são ausência, não rótulo.
+LEITURA = (
+    f"read_csv('{caminho}', delim=';', encoding='latin-1', header=true, "
+    "quote='\"', nullstr=['NA', 'N/A', ''])"
+)
+
 con = duckdb.connect()
 print(f"lendo: {CSV}")
 ```
@@ -44,16 +51,17 @@ print(f"lendo: {CSV}")
 
 ```{python}
 # | label: perfil
-perfil = con.sql(f"SUMMARIZE SELECT * FROM '{CSV}'").df()
+perfil = con.sql(f"SUMMARIZE SELECT * FROM {LEITURA}").df()
 perfil[["column_name", "column_type", "count", "approx_unique", "null_percentage", "min", "max"]]
 ```
 
+O `datatran2025.csv` tem 72.530 linhas físicas: o cabeçalho entra nessa conta e o arquivo termina com quebra de linha. São 72.529 registros, 30 colunas, de 2025-01-01 a 2025-12-31, nas 27 UFs. Com `NA` e `N/A` lidos como nulo, a ausência fica em quatro colunas: `classificacao_acidente` (1), `regional` (2), `delegacia` (22) e `uop` (38). O `SUMMARIZE` arredonda esse percentual: `delegacia` aparece como 0,03 e `uop` como 0,05; o 1 e os 2 nulos caem para 0,00 nessa coluna. A contagem fechada está na seção 3. `mortos` e `feridos` não têm nulo. O máximo no arquivo é 16 mortos e 49 feridos.
 
 ## 2. Duplicatas
 
 ```{python}
 # | label: duplicatas
-df = con.sql(f"SELECT * FROM '{CSV}'").df()
+df = con.sql(f"SELECT * FROM {LEITURA}").df()
 
 # A chave única natural do nosso dataset é o identificador do acidente
 CHAVE = "id"
@@ -65,9 +73,7 @@ print(f"duplicadas por linha inteira: {dup_linha}")
 print(f"duplicadas por {CHAVE}: {dup_chave}")
 ```
 
-**TODO:** as duas contagens coincidem? Se sim, são cópias exatas e `drop_duplicates()`
-sem argumento é a forma correta. Se não, existe registro com mesma chave e conteúdo
-divergente, e aí nenhuma das duas formas resolve: explique o que você encontrou.
+As duas contagens coincidem: as duas são 0. Há 72.529 ids distintos e nenhuma cópia exata de linha. `drop_duplicates()` sem argumento é a forma correta e, neste arquivo, não remove nada. Não existe registro com a mesma chave e conteúdo divergente.
 
 ```{python}
 # | label: dedup
@@ -80,34 +86,63 @@ print(f"{antes} -> {len(df)} linhas apos remover cópias exatas")
 
 ```{python}
 # | label: ausencia-por-coluna
-ausencia = (df.isna().mean() * 100).round(1)
-ausencia[ausencia > 0].sort_values(ascending=False).to_frame("pct_nulo")
+ausencia = (df.isna().mean() * 100)
+tabela_ausencia = ausencia[ausencia > 0].sort_values(ascending=False).to_frame("pct_nulo")
+tabela_ausencia["pct_nulo"] = tabela_ausencia["pct_nulo"].round(4)
+tabela_ausencia
 ```
 
-**TODO:** para cada coluna acima, uma consulta `GROUP BY` que mostre se o nulo tem
-padrão. Use `count(*) FILTER (WHERE coluna IS NULL)`. É essa consulta, e não o
-percentual, que decide a classificação de Rubin.
+A consulta abaixo é a que classifica a ausência. O percentual sozinho esconde o caso único, porque 1 em 72.529 arredonda para 0,0% numa casa decimal.
 
 ```{python}
 # | label: padrao-de-ausencia
-# TODO: a consulta que sustenta a classificação. Exemplo da aula-4:
-#
-# con.sql(f"""
-#     SELECT <coluna_agrupadora>,
-#            count(*) AS registros,
-#            count(*) FILTER (WHERE <coluna_com_nulo> IS NULL) AS ausentes,
-#            round(100.0 * count(*) FILTER (WHERE <coluna_com_nulo> IS NULL)
-#                  / count(*), 1) AS pct
-#     FROM '{CSV}' GROUP BY 1 ORDER BY pct DESC
-# """).df()
+consulta_uf = """
+    SELECT '{coluna}' AS coluna,
+           uf,
+           count(*) AS registros,
+           count(*) FILTER (WHERE {coluna} IS NULL) AS ausentes,
+           round(100.0 * count(*) FILTER (WHERE {coluna} IS NULL) / count(*), 4) AS pct
+    FROM {leitura}
+    GROUP BY uf
+    ORDER BY ausentes DESC, pct DESC
+"""
+for coluna in ("classificacao_acidente", "regional", "delegacia", "uop"):
+    print(coluna)
+    print(con.sql(consulta_uf.format(coluna=coluna, leitura=LEITURA)).df().query("ausentes > 0").to_string(index=False))
+    print()
+
+print("delegacia conforme a regional está nula ou não")
+print(con.sql(f"""
+    SELECT CASE WHEN regional IS NULL THEN 'regional ausente' ELSE 'regional preenchida' END AS grupo,
+           count(*) AS registros,
+           count(*) FILTER (WHERE delegacia IS NULL) AS ausentes,
+           round(100.0 * count(*) FILTER (WHERE delegacia IS NULL) / count(*), 4) AS pct
+    FROM {LEITURA}
+    GROUP BY 1
+    ORDER BY ausentes DESC
+""").df().to_string(index=False))
+
+print()
+print("uop conforme a delegacia está nula ou não")
+print(con.sql(f"""
+    SELECT CASE WHEN delegacia IS NULL THEN 'delegacia ausente' ELSE 'delegacia preenchida' END AS grupo,
+           count(*) AS registros,
+           count(*) FILTER (WHERE uop IS NULL) AS ausentes,
+           round(100.0 * count(*) FILTER (WHERE uop IS NULL) / count(*), 4) AS pct
+    FROM {LEITURA}
+    GROUP BY 1
+    ORDER BY ausentes DESC
+""").df().to_string(index=False))
 ```
 
-| coluna | % ausente | tipo (MCAR/MAR/MNAR) | estratégia | justificativa |
-|:---|---:|:---|:---|:---|
-| | | | | |
+`leitura` nas consultas é o `read_csv` do bloco acima (Latin-1, `NA` e `N/A` como nulo).
 
-**TODO:** a justificativa precisa citar a consulta acima. "Achei que era MAR" não é
-justificativa; "a taxa é 20% num grupo e 4% noutro, conforme a consulta da seção 3" é.
+| coluna | % ausente | tipo (MCAR/MAR/MNAR) | estratégia | consulta | justificativa |
+|:---|---:|:---|:---|:---|:---|
+| classificacao_acidente | 0,0014% (1/72.529) | MCAR | imputar `com vítimas fatais` | `SELECT uf, count(*) AS registros, count(*) FILTER (WHERE classificacao_acidente IS NULL) AS ausentes, round(100.0 * count(*) FILTER (WHERE classificacao_acidente IS NULL) / count(*), 4) AS pct FROM leitura GROUP BY uf ORDER BY ausentes DESC, pct DESC` | A consulta por UF mostra 1 ausente no CE (1/1.302) e 0 nas outras 26 UFs. Um registro não forma taxa de grupo. É o id 652519, com mortos = 1 e feridos = 1, então o rótulo segue o morto já medido. |
+| regional | 0,0028% (2/72.529) | MAR | não imputar; coluna fora da trusted | `SELECT uf, count(*) AS registros, count(*) FILTER (WHERE regional IS NULL) AS ausentes, round(100.0 * count(*) FILTER (WHERE regional IS NULL) / count(*), 4) AS pct FROM leitura GROUP BY uf ORDER BY ausentes DESC, pct DESC` | A consulta por UF mostra os 2 nulos no DF (2/1.011) e 0 nas outras UFs. São os ids 709927 e 716752, Brasília, sem vítimas. |
+| delegacia | 0,0303% (22/72.529) | MAR | não imputar; coluna fora da trusted | `SELECT CASE WHEN regional IS NULL THEN 'regional ausente' ELSE 'regional preenchida' END AS grupo, count(*) AS registros, count(*) FILTER (WHERE delegacia IS NULL) AS ausentes, round(100.0 * count(*) FILTER (WHERE delegacia IS NULL) / count(*), 4) AS pct FROM leitura GROUP BY 1 ORDER BY ausentes DESC` | Quando a regional é nula, a delegacia é nula nas 2/2. Com regional preenchida, são 20/72.527. A consulta por UF do bloco acima também varia: PA 6/1.117, RJ 7/6.428, SC 2/8.186. |
+| uop | 0,0524% (38/72.529) | MAR | não imputar; coluna fora da trusted | `SELECT CASE WHEN delegacia IS NULL THEN 'delegacia ausente' ELSE 'delegacia preenchida' END AS grupo, count(*) AS registros, count(*) FILTER (WHERE uop IS NULL) AS ausentes, round(100.0 * count(*) FILTER (WHERE uop IS NULL) / count(*), 4) AS pct FROM leitura GROUP BY 1 ORDER BY ausentes DESC` | Quando a delegacia é nula, a UOP é nula nas 22/22. Com delegacia preenchida, são 16/72.507 (0,02%). A ausência acompanha a coluna observada, não o valor que faltaria. |
 
 ## 4. Tratamento
 
@@ -139,14 +174,55 @@ assert tratado["mortos"].dtype == "int8", "Falha no casting otimizado"
 assert not tratado["classificacao_acidente"].isin(["none", "null", ""]).any(), "Nulos não imputados corretamente"
 ```
 
+Em 2025 a condição `neve` aparece 1 vez (id 716474, mortos 0, feridos 1) e `granizo` não aparece. Essa linha sai antes da quarentena. `mortos` e `feridos` não tinham nulo, então o `fillna(0)` não altera contagem.
+
 ## 5. Quarentena
+
+Frequência no CSV, antes de qualquer corte. Não há valor 8, 12, 13, 14 ou 15 em mortos. Em feridos, os valores que não aparecem ficam de fora da tabela.
+
+| mortos | ocorrências |
+|---:|---:|
+| 0 | 67.319 |
+| 1 | 4.632 |
+| 2 | 434 |
+| 3 | 93 |
+| 4 | 28 |
+| 5 | 13 |
+| 6 | 3 |
+| 7 | 2 |
+| 9 | 2 |
+| 10 | 1 |
+| 11 | 1 |
+| 16 | 1 |
+
+| feridos | ocorrências | feridos | ocorrências | feridos | ocorrências |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 14.487 | 13 | 6 | 26 | 1 |
+| 1 | 41.520 | 14 | 4 | 27 | 1 |
+| 2 | 11.994 | 15 | 7 | 28 | 2 |
+| 3 | 2.594 | 16 | 2 | 29 | 3 |
+| 4 | 1.077 | 17 | 2 | 30 | 1 |
+| 5 | 462 | 18 | 1 | 32 | 2 |
+| 6 | 178 | 19 | 2 | 33 | 2 |
+| 7 | 63 | 20 | 2 | 34 | 1 |
+| 8 | 37 | 21 | 1 | 38 | 1 |
+| 9 | 27 | 22 | 3 | 39 | 1 |
+| 10 | 9 | 24 | 1 | 41 | 1 |
+| 11 | 17 | 25 | 2 | 42 | 1 |
+| 12 | 13 | | | 49 | 1 |
+
+Entram na base os acidentes com até 6 mortos e até 13 feridos. Vai para a quarentena quem tem mortos maior que 6 ou feridos maior que 13. O 6 de mortos tem 3 ocorrências e fica na base: o corte é nesse valor, e não numa regra de menos de 5 recorrências. Acima de 6, mortos cai para 2 ou menos (7 aparece 2 vezes, 9 aparece 2, e 10, 11 e 16 aparecem 1). Para feridos, parar em 13 é uma escolha. O dado não impõe esse ponto: 13 aparece 6 vezes, e 15 aparece 7.
+
+A única linha de neve tem mortos 0 e feridos 1, então não muda o 6 nem o 13. Com ela fora, o corte separa 49 linhas: 4 só por mortos, 42 só por feridos e 3 pelos dois.
 
 ```{python}
 # | label: quarentena
-# Mortos: Cortamos acima de 6, pois as ocorrências despencam para 2 ou menos
-# Feridos: Cortamos acima de 13, pois acima desse valor possuimos poucas ocorrências, que geralmente ficam entre 1 e 3.
+freq_mortos = df["mortos"].astype("int64").value_counts().sort_index()
+freq_feridos = df["feridos"].astype("int64").value_counts().sort_index()
+print(freq_mortos.to_string())
+print(freq_feridos.to_string())
 
-mascara_quarentena = (tratado['mortos'] > 6) | (tratado['feridos'] > 13)
+mascara_quarentena = (tratado["mortos"] > 6) | (tratado["feridos"] > 13)
 
 df_quarentena = tratado[mascara_quarentena].assign(motivo="acidente_extremo_isolado")
 df_principal = tratado[~mascara_quarentena].copy()
@@ -160,10 +236,10 @@ print(f"Linhas enviadas para quarentena (casos severos): {len(df_quarentena)}")
 
 ## 6. Erro da imputação, por mascaramento
 
+`mortos` e `feridos` chegaram sem nulo. A única imputação que entra no arquivo é a classificação do id 652519. O bloco abaixo não preenche o dado gravado: mascara 15% de `feridos` na base principal e compara com a mediana, para ver o erro de uma imputação que o projeto não usa.
+
 ```{python}
 # | label: mascaramento
-# Como a taxa de nulidade estrutural é de 0.00%, não foi necessário imputar dados matematicamente no dataset da PRF.
-# Para fins didáticos, se fôssemos mascarar e imputar a coluna de feridos:
 observados = df_principal.loc[df_principal["feridos"].notna()]
 mascarados = observados.sample(frac=0.15, random_state=42)
 
@@ -171,13 +247,12 @@ mascarados = observados.sample(frac=0.15, random_state=42)
 estimado = observados["feridos"].median()
 erro = (estimado - mascarados["feridos"]).abs()
 
+print(f"mediana de feridos: {estimado}")
 print(f"Erro mediano simulado: {erro.median()}")
 ```
 
-**TODO:** qual o erro mediano estimado? Ele muda a confiança que você deposita no
-resultado final?
+O erro mediano simulado é 0. Na base principal (72.479 linhas) a mediana de feridos é 1, e 41.518 linhas também valem 1, mais da metade. Imputar a mediana acerta o valor típico e o desvio absoluto mediano fica em 0. Isso não muda a confiança no resultado final: feridos não tinha buraco, e essa conta não é gravada. A confiança na classificação imputada é outra coisa: é uma linha, e o morto que justifica o rótulo já estava no CSV.
 
 ## Fechamento
 
-**TODO:** em três frases, o que um leitor que não participou da coleta precisa saber
-para distinguir, no arquivo final, o que foi medido do que foi estimado.
+No arquivo final, mortos, feridos, UF, condição meteorológica e a classificação das 72.528 linhas que já vinham rotuladas são o valor publicado pela PRF. A única estimativa é o id 652519: a classificação veio `NA` e foi gravada como `com vítimas fatais` porque a linha tem 1 morto e 1 ferido; o preenchimento de nulo com 0 não alterou mortos nem feridos. As 49 linhas de extremo foram para a quarentena e a ocorrência de neve saiu antes, sem estimativa no lugar delas; granizo não existia no arquivo.

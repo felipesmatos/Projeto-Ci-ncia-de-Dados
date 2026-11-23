@@ -1,18 +1,43 @@
+import json
 import os
-import re
 import shutil
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
-from bs4 import BeautifulSoup
-import gdown
 
 # Identificador da ocorrência na base da PRF. Uma linha com o mesmo id
 # já gravada é a mesma ocorrência e não é reescrita.
 CHAVE_IDEMOTENCIA = "id"
+
+# 2025 está encerrado e é o único ano que o projeto baixa. Um link fixo
+# basta: não há descoberta do href na página, porque o código não busca ano novo.
+FONTE_PORTAL = "https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf"
+LINK_DRIVE_2025 = "https://drive.google.com/file/d/1-G3MdmHBt6CprDwcW99xxC4BZ2DU5ryR/view?usp=sharing/download"
+ID_DRIVE_2025 = "1-G3MdmHBt6CprDwcW99xxC4BZ2DU5ryR"
+ANO = 2025
+
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+
+
+class AcessoNegado(Exception):
+    """HTTP 403: acesso negado ou bloqueio no download."""
+
+
+class LimiteDeTaxa(Exception):
+    """HTTP 429: limite de taxa no download."""
+
+
+class FonteForaDoAr(Exception):
+    """Conexão, timeout, DNS ou HTTP 5xx no download."""
+
+
+class RespostaInesperada(Exception):
+    """A resposta chegou, mas não é o ZIP publicado."""
 
 
 def _anexar_somente_novos(destino: Path, origem: Path, chave: str) -> int:
@@ -66,6 +91,26 @@ def _anexar_somente_novos(destino: Path, origem: Path, chave: str) -> int:
     return len(novas)
 
 
+def _gravar_metadado(csv_path: Path) -> None:
+    """Grava data e fonte ao lado do CSV. Não reescreve uma coleta já registrada."""
+    meta_path = csv_path.with_suffix(".meta.json")
+    if meta_path.exists():
+        return
+    documento = {
+        "arquivo": csv_path.name,
+        "coletado_em": datetime.now(ZoneInfo("America/Sao_Paulo")).isoformat(timespec="seconds"),
+        "fonte": FONTE_PORTAL,
+        "link_arquivo": LINK_DRIVE_2025,
+        "ano": ANO,
+        "descricao": "Documento CSV de Acidentes 2025 (Agrupados por ocorrência)",
+    }
+    meta_path.write_text(
+        json.dumps(documento, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"metadado gravado: {meta_path}")
+
+
 def _incorporar_extraidos(pasta_extraida: Path, pasta_destino: Path, chave: str) -> None:
     for caminho in sorted(pasta_extraida.rglob("*")):
         if not caminho.is_file():
@@ -88,89 +133,72 @@ def _incorporar_extraidos(pasta_extraida: Path, pasta_destino: Path, chave: str)
             print(f"nenhuma linha nova pela chave '{chave}'; {destino} permanece igual")
         else:
             print(f"{n} linhas novas anexadas pela chave '{chave}'; linhas já gravadas intactas")
+        _gravar_metadado(destino)
 
 
-def baixar_dados_prf(ano, palavra_chave, chave_idempotencia=CHAVE_IDEMOTENCIA):
-    url_portal = "https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf"
+def _classificar_http(status: int, contexto: str) -> None:
+    if status == 403:
+        raise AcessoNegado(f"Acesso negado (403) {contexto}.")
+    if status == 429:
+        raise LimiteDeTaxa(f"Limite de taxa (429) {contexto}.")
+    if status >= 500:
+        raise FonteForaDoAr(f"Fonte fora do ar (HTTP {status}) {contexto}.")
+    if status != 200:
+        raise RespostaInesperada(f"Falha no download: HTTP {status} {contexto}.")
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-    }
 
+def _baixar_zip(destino: Path) -> None:
+    """Baixa o ZIP de 2025 pelo id fixo do Drive e separa 403, 429 e fonte fora do ar."""
+    url = (
+        "https://drive.usercontent.google.com/download"
+        f"?id={ID_DRIVE_2025}&export=download&confirm=t"
+    )
+    contexto = "ao baixar o ZIP de acidentes 2025 no Drive"
+    try:
+        resposta = requests.get(url, headers=HEADERS, timeout=180)
+    except requests.Timeout as erro:
+        raise FonteForaDoAr(f"Fonte fora do ar (timeout) {contexto}.") from erro
+    except requests.ConnectionError as erro:
+        raise FonteForaDoAr(f"Fonte fora do ar (conexão ou DNS) {contexto}.") from erro
+
+    _classificar_http(resposta.status_code, contexto)
+    if not resposta.content.startswith(b"PK"):
+        raise RespostaInesperada(
+            "O Drive respondeu HTTP 200 com HTML, não com o ZIP de acidentes 2025. Nada foi gravado."
+        )
+    destino.write_bytes(resposta.content)
+
+
+def baixar_dados_prf(chave_idempotencia=CHAVE_IDEMOTENCIA):
     pasta_destino = Path("./data/raw")
     pasta_destino.mkdir(parents=True, exist_ok=True)
-    print(f"[{ano}] Acessando o portal da PRF...")
-    print(f"[{ano}] Idempotência pela coluna '{chave_idempotencia}'")
+    print(f"[{ANO}] Ano encerrado: link fixo do Drive, sem descobrir o href na página.")
+    print(f"[{ANO}] Fonte: {FONTE_PORTAL}")
+    print(f"[{ANO}] Arquivo: {LINK_DRIVE_2025}")
+    print(f"[{ANO}] Idempotência pela coluna '{chave_idempotencia}'")
 
-    try:
-        resposta = requests.get(url_portal, headers=headers)
-        resposta.raise_for_status()
-    except Exception as e:
-        print(f"Erro ao acessar o portal: {e}")
-        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        caminho_data = Path(tmp) / "acidentes_prf_2025.zip"
+        print(f"[{ANO}] Iniciando o download...")
+        _baixar_zip(caminho_data)
+        print(f"[{ANO}] Download finalizado.")
+        print(f"[{ANO}] Descompactando...")
 
-    soup = BeautifulSoup(resposta.content, "html.parser")
-    link_download = None
+        pasta_extraida = Path(tmp) / "extraido"
+        pasta_extraida.mkdir()
+        try:
+            with zipfile.ZipFile(caminho_data, "r") as zip_ref:
+                zip_ref.extractall(pasta_extraida)
+        except zipfile.BadZipFile as erro:
+            raise RespostaInesperada(
+                f"[{ANO}] O arquivo baixado não é um ZIP válido."
+            ) from erro
 
-    # o objetivo aqui é procurar todas as linhas da tabela e achar uma que se encaixe nos requisistos
-    for tr in soup.find_all("tr"):
-        tds = tr.find_all("td")
+        print(f"[{ANO}] Arquivos extraídos. Incorporando sem duplicar linhas já puxadas.")
+        _incorporar_extraidos(pasta_extraida, pasta_destino, chave_idempotencia)
 
-        if len(tds) >= 2:
-            descricao = tds[0].get_text(strip=True).lower()
-
-            if str(ano) in descricao and (palavra_chave in descricao or "infrac" in descricao):
-                link_tag = tds[1].find("a", href=True)
-                # aqui ele achou a linha que se encaixa e está verificando se tem o link de download
-                if link_tag:
-                    link_download = link_tag["href"]
-                    break
-
-    if not link_download:
-        print(f"[{ano}] Link de download não encontrado na página para o ano {ano}.")
-        return None
-
-    # os prints são para ter maior controle das operações e para debug
-    print(f"[{ano}] Link encontrado: {link_download}")
-    nome_arquivo = f"{palavra_chave}_prf_{ano}.zip"
-
-    # como os arquivos estão hospedados no drive, estamos utilizando a biblioteca gdown para fazer o download
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            caminho_data = os.path.join(tmp, nome_arquivo)
-            print(f"[{ano}] Iniciando o download de {nome_arquivo}...")
-
-            match = re.search(r"/d/([a-zA-Z0-9_-]+)", link_download)
-            if match:
-                id_arquivo = match.group(1)
-                gdown.download(id=id_arquivo, output=caminho_data, quiet=False)
-            else:
-                gdown.download(url=link_download, output=caminho_data, quiet=False)
-
-            print(f"[{ano}] Download finalizado.\n")
-            print(f"[{ano}] Descompactando {nome_arquivo}...")
-
-            pasta_extraida = Path(tmp) / "extraido"
-            pasta_extraida.mkdir()
-            try:
-                with zipfile.ZipFile(caminho_data, "r") as zip_ref:
-                    zip_ref.extractall(pasta_extraida)
-            except zipfile.BadZipFile:
-                print(f"[{ano}] Erro: {nome_arquivo} não é um zip válido.\n")
-                return None
-
-            print(f"[{ano}] Arquivos extraídos. Incorporando sem duplicar linhas já puxadas.\n")
-            _incorporar_extraidos(pasta_extraida, pasta_destino, chave_idempotencia)
-
-        return str(pasta_destino)
-
-    except Exception as e:
-        print(f"[{ano}] Erro durante o download com gdown: {e}\n")
-        return None
+    return str(pasta_destino)
 
 
 if __name__ == "__main__":
-    anos_desejados = [2025]
-
-    for ano in anos_desejados:
-        baixar_dados_prf(ano, palavra_chave="acidentes", chave_idempotencia=CHAVE_IDEMOTENCIA)
+    baixar_dados_prf(chave_idempotencia=CHAVE_IDEMOTENCIA)

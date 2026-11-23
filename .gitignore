@@ -13,3 +13,9 @@ wheels/
 *.csv
 *.zip
 *.parquet
+
+# segredo local; a fonte não exige chave (veja .env.example)
+.env
+
+# bronze: CSV coletado e o metadado ao lado
+data/raw/
