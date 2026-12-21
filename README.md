@@ -22,7 +22,9 @@ Na camada trusted, essa pergunta usa três rótulos já publicados pela PRF:
 
 `céu claro`, `garoa/chuvisco`, `nublado`, `nevoeiro/neblina`, `vento` e `ignorado` ficam de fora dessa comparação: não são nem `chuva` nem `sol`. `céu claro` é a condição mais comum e mesmo assim não entra no grupo do sol. A decisão está em `analises/exploracao.qmd`, tomada com janeiro a novembro, antes de abrir dezembro.
 
-O que o repositório entrega é o caminho até essa comparação: coleta, saneamento, o diagnóstico em `analises/diagnostico.qmd`, a exploração em `analises/exploracao.qmd` e o gold em estrela, gravado por `src/model.py`.
+**Em dezembro de 2025, a chuva teve mais acidentes com vítimas em números absolutos.** Foram 675 de 797 ocorrências na chuva (84,69%) e 369 de 431 no sol (85,61%). A diferença de −0,92 ponto percentual na taxa tem intervalo de 95% de −4,97 a +3,23 p.p. Os registros permitem descrever a carga de atendimento. Para estimar risco por viagem, faltaria medir o tráfego em cada condição.
+
+Consulte o [relatório da Etapa 3 em PDF](analises/relatorio.pdf) ou a [versão HTML](analises/relatorio.html). Após clonar o projeto, abra [painel/painel.html](painel/painel.html) no navegador. Os arquivos do painel e os [resultados da análise](analises/resultados.json) estão no repositório. Para recalculá-los, siga a sequência abaixo.
 
 ## ⚡ Reprodutibilidade
 
@@ -39,11 +41,17 @@ uv run quarto render analises/diagnostico.qmd
 uv run python src/transform.py
 uv run quarto render analises/exploracao.qmd
 uv run python src/model.py
+uv run python src/analise.py
+uv run python src/catalogo.py
+uv run python src/painel.py
+uv run quarto render analises/relatorio.qmd
 ```
 
-O Quarto não entra no `uv sync`. `uv run quarto` chama o executável `quarto` do sistema, com o ambiente do projeto. O `_quarto.yml` da raiz fixa `execute-dir: project`, então os `.qmd` em `analises/` continuam lendo `data/...` a partir da raiz.
+Instale o [Quarto CLI](https://quarto.org/docs/get-started/) e deixe o comando `quarto` disponível no PATH antes de renderizar. O projeto usa o Quarto externo ao `uv sync`. A renderização foi validada com Quarto 1.11.9 e o compilador Typst que o acompanha. O `_quarto.yml` fixa `execute-dir: project` para ler os dados a partir da raiz.
 
-`src/analise.py` é um perfil opcional da classificação no CSV bruto. Não faz parte da sequência acima.
+Com a trusted e a gold já geradas, basta rodar os quatro últimos comandos para atualizar a Etapa 3. Para executar os testes, use `uv run python -m unittest discover -s tests -v`. Os testes de integração usam os Parquet locais. A fonte dispensa chaves e arquivo `.env`.
+
+No PowerShell, se o ambiente já estiver instalado em `.venv` e `uv` estiver fora do PATH, substitua `uv run python` por `.\.venv\Scripts\python.exe` nos comandos Python.
 
 **Reexecutar a coleta é seguro.** O `ingest` grava o CSV na primeira vez e, nas seguintes, só anexa ocorrências cujo `id` ainda não está no arquivo. Linhas já gravadas permanecem byte a byte. Se o portal republicar uma correção com o mesmo `id`, a versão antiga continua — a chave impede duplicata, e também impede atualizar a linha.
 
@@ -56,6 +64,63 @@ Na carga de 2025 o `transform` produziu:
 | `data/trusted/acidentes_prf2025.parquet` | 72.479 | Base que passou no contrato |
 | `data/quarentena/rejeitados_prf2025.parquet` | 49 | Acidentes extremos (`mortos > 6` ou `feridos > 13`) |
 | fora das duas | 1 | Ocorrência com condição `neve`, excluída antes da quarentena |
+
+## Etapa 3 · Análise, catálogo, painel e relatório
+
+### Análise da parte guardada
+
+[`src/analise.py`](src/analise.py) lê diretamente a trusted de 1º a 31 de dezembro de 2025. As previsões vêm da seção 5 de [exploracao.qmd](analises/exploracao.qmd). Para as duas primeiras hipóteses, a diferença é chuva menos sol. Na terceira, cada UF com pelo menos um acidente em cada clima vale um voto. Empate entra no denominador. Em dezembro, 12 de 22 UFs tiveram taxa maior na chuva, 9 no sol e 1 empatou.
+
+| Previsão e medida | Diferença observada | IC de 95% | p bilateral | Mínimo de decisão |
+|---|---:|---:|---:|---:|
+| H1 · A taxa de acidentes com vítimas na chuva não supera a do sol | −0,92 p.p. | −4,97 a +3,23 | 0,6780 | 2 p.p. |
+| H2 · Mais mortos por acidente na chuva | +0,0269 | −0,0050 a +0,0584 | 0,1425 | 0,01 |
+| H2 · Mais feridos por acidente na chuva | +0,0978 | −0,0247 a +0,2190 | 0,1538 | 0,05 |
+| H3 · A parcela de UFs com taxa maior na chuva não ultrapassa 50% | +4,55 p.p. | −15,34 a +23,08 | 0,8318 | 10 p.p. |
+
+**Nas três hipóteses, os dados não decidem.** Os quatro intervalos incluem zero. Isso não demonstra igualdade. Em H3, por exemplo, a direção observada é contrária à previsão, mas a incerteza é grande.
+
+Os mínimos são escolhas de planejamento do projeto, declaradas antes do cálculo em `COMPARACOES`. Representam duas ocorrências com vítimas, uma morte ou cinco feridos a cada 100 acidentes, e 10 p.p. de distância da maioria simples entre UFs. A regra adotada exige p < 0,05 e o intervalo inteiro a pelo menos essa distância de zero. No sentido previsto, a hipótese fica **confirmada**. No sentido oposto, fica **não confirmada**. Nos demais casos, **os dados não decidem**. H2 exige confirmação dos dois desfechos. Uma contradição conclusiva em qualquer deles derruba a previsão conjunta.
+
+H1 e H2 usam 20.000 reamostragens com reposição por clima para o intervalo percentil e 20.000 permutações dos rótulos para o teste, com semente `20251201`. H3 usa intervalo de Wilson e teste binomial exato contra 50%. A inferência supõe ocorrências independentes para H1 e H2 e UFs independentes para H3. A contagem por UF pode ser sensível a poucos registros. Os intervalos descrevem a incerteza sob essas hipóteses e não cobrem erros de classificação, exposição ao tráfego ou o efeito da quarentena.
+
+### Catálogo de métricas
+
+[`src/catalogo.py`](src/catalogo.py) associa cada métrica à sua fato, fórmula, unidade e filtro. O filtro padrão `TRUE` inclui todos os registros aprovados. A visão `acidentes` conserva uma linha por ocorrência para comparações por UF. A visão `clima_mes` usa uma linha por ano, mês e condição. A taxa é a soma dos acidentes com vítimas dividida pela soma dos acidentes. A conferência recalcula as 21 métricas em pandas a partir da trusted e interrompe a execução se houver divergência.
+
+Para a gestão, o projeto propõe acompanhar **acidentes com vítimas** e **mortos** como KPIs de redução de danos. Os demais indicadores contextualizam volume, gravidade e distribuição. As variações `_mom` usam o mês civil imediatamente anterior. Contagens variam em % e taxas em pontos percentuais. Janeiro fica sem comparação.
+
+Uma célula Python do Quarto pode consultar o catálogo a partir da raiz com o ambiente do projeto.
+
+```python
+from catalogo import CARTOES, consulta
+
+mensal = consulta(CARTOES + [f"{k}_mom" for k in CARTOES], ["ano", "mes"])
+dezembro = mensal.query("ano == 2025 and mes == 12")
+por_clima = consulta(
+    ["acidentes", "com_vitimas", "taxa_vitimas", "media_mortos", "media_feridos"],
+    ["clima"], "ano = 2025 AND mes = 12 AND grupo IN ('chuva', 'sol')",
+)
+```
+
+### Painel local
+
+[`src/painel.py`](src/painel.py) consulta o catálogo e grava os agregados em `painel/visoes.js`. Mantenha os quatro arquivos da pasta `painel/` juntos. Abra `painel.html` com um duplo clique. Funciona offline e dispensa servidor. Selecione um mês ou clique no gráfico e use **Baixar CSV** para salvar os dados do mês da aba ativa.
+
+| Aba | O que consultar |
+|---|---|
+| Visão geral | Cinco cartões nacionais, comparação com o mês anterior, evolução mensal e cinco UFs com mais acidentes com vítimas em todas as condições. |
+| Chuva e sol | Volume e proporção de acidentes com vítimas em cada clima. |
+| Gravidade | Mortos e feridos por acidente, incluindo as ocorrências sem vítimas no denominador. |
+| Por UF | Tabela ordenável com totais, tamanhos dos grupos, taxas e diferença em p.p. O filtro regional afeta a tabela e o CSV. O resumo continua nacional. |
+
+### Relatório para a coordenação operacional da PRF
+
+O [arquivo Quarto](analises/relatorio.qmd) gera o PDF A4, a versão HTML autônoma e uma [cópia editável em DOCX](analises/relatorio.docx). Mantenha as alterações no arquivo `.qmd` para preservá-las na próxima renderização. As métricas vêm de `src/catalogo.py`, e os intervalos, p-valores e vereditos vêm de `analises/resultados.json`. O relatório compara os cartões de `painel/visoes.js` com o catálogo mês a mês e confere os achados dos títulos antes de renderizar. Se os dados mudarem, reexecute os quatro comandos da Etapa 3 e revise qualquer conclusão que falhar nessa conferência.
+
+### Apresentação da Etapa 3
+
+Os [slides em PDF](docs/apresentacao/Apresentacao_Etapa_3.pdf) e o [PowerPoint com notas de fala](docs/apresentacao/Apresentacao_Etapa_3.pptx) seguem o [roteiro de 15 minutos](docs/apresentacao/roteiro.md). Felipe apresenta os slides 1 a 4, Guilherme os slides 5 a 8 e Pedro os slides 9 a 12. No slide 10, abra o [painel local](painel/painel.html) para responder à pergunta do professor.
 
 ## 🏗️ Arquitetura
 
@@ -76,6 +141,9 @@ analises/exploracao.qmd    ← exploração de janeiro a novembro; dezembro fica
         ▼
 src/model.py            ← estrela, conferida contra a trusted
 📂 data/gold/           ← dimensões, fato e fato agregada
+        ├── src/catalogo.py  ← métricas conferidas contra a trusted
+        └── src/painel.py    ← usa o catálogo e grava painel/visoes.js
+📂 data/trusted/        → src/analise.py → analises/resultados.json (dezembro)
 ```
 
 Não há API com chave. O projeto baixa só 2025, ano já encerrado. O ZIP de acidentes agrupados por ocorrência está num link fixo do Google Drive (`1-G3MdmHBt6CprDwcW99xxC4BZ2DU5ryR`); o código não descobre o href na página, porque não precisa buscar ano novo.
@@ -88,12 +156,23 @@ Projeto-Ci-ncia-de-Dados/
 │   ├── ingest.py            # Coleta: portal → ZIP → CSV, idempotente por id
 │   ├── transform.py         # Saneamento, contrato Pandera, trusted e quarentena
 │   ├── model.py             # Estrela: dimensões, fato, agregada e conferência
-│   ├── analise.py           # Perfil opcional da classificação via DuckDB
+│   ├── analise.py           # Teste das três previsões na parte guardada
+│   ├── catalogo.py          # Definições, consultas e conferência das métricas
+│   ├── painel.py            # Geração das quatro visões do painel
 │   └── projeto_prf/         # Pacote declarado no pyproject (ainda sem entrada)
 ├── analises/
 │   ├── diagnostico.qmd      # Diagnóstico do dado bruto (Quarto)
-│   └── exploracao.qmd       # Exploração com dezembro de 2025 guardado
+│   ├── exploracao.qmd       # Exploração com dezembro de 2025 guardado
+│   ├── resultados.json      # Estimativas, intervalos, p-valores e vereditos
+│   ├── relatorio.qmd        # Relatório da Etapa 3 para a gestão
+│   ├── relatorio.pdf        # Documento A4 para entrega
+│   ├── modelo-relatorio.docx # Estilos usados pelo Quarto na saída DOCX
+│   ├── relatorio.docx       # Cópia editável gerada pelo Quarto
+│   └── relatorio.html       # Versão para o navegador
+├── painel/                  # painel.html, estilo.css, painel.js e visoes.js
+├── tests/test_etapa3.py     # Testes unitários e de integração
 ├── docs/
+│   ├── apresentacao/        # Slides da Etapa 3 em PDF e PPTX e roteiro de fala
 │   └── relatorio.qmd        # Relatório da Etapa 2, com os pontos do retorno
 ├── data/
 │   ├── raw/                 # Bronze — datatran2025.csv e o .meta.json (não versionado)
@@ -150,7 +229,7 @@ Portal: <https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-ab
 - `analises/diagnostico.qmd` percorre o diagnóstico do dado bruto: perfil (`SUMMARIZE`), duplicatas pela chave `id`, ausência, tratamento, quarentena e um mascaramento didático em `feridos`.
 - `analises/exploracao.qmd` guarda dezembro de 2025 e consulta o resto por três views (`acidentes`, `base`, `vitimas`). As perguntas, a varredura e a tabela de hipóteses estão nesse arquivo. Dezembro não é usado para escrever a hipótese.
 - `src/model.py` lê a trusted, monta a estrela, confere chave e medida e só então grava `data/gold/`. Se uma chave da fato não está na dimensão, ou se falta um dia no calendário, o script para e não grava.
-- `analise.py` abre o CSV bruto no DuckDB e conta os valores de `classificacao_acidente`. A linha que aponta para o Parquet trusted está no arquivo, comentada. É opcional.
+- `src/analise.py` testa as previsões com a trusted de dezembro. O catálogo e o painel usam a gold para descrever todos os meses.
 
 ### Gold — `src/model.py`
 
@@ -211,7 +290,7 @@ Na base bruta de 2025, antes do recorte: 56.181 com vítimas feridas, 11.138 sem
 
 **Por que Parquet na trusted e CSV na raw?** O bruto fica no formato em que a PRF publicou, para a coleta continuar idempotente em cima do mesmo arquivo. A trusted é colunar, com tipo preservado (`int8` não volta a virar texto) e compressão. O diagnóstico em Quarto continua lendo o CSV, porque a pergunta dele é sobre o dado bruto.
 
-**Por que DuckDB para o perfil?** A base de um ano cabe num laptop. `SUMMARIZE` e `GROUP BY` leem o CSV sem montar um cluster. `analise.py` sobe o arquivo no pandas e consulta por cima; o `analises/diagnostico.qmd` aponta o DuckDB direto no caminho do CSV.
+**Por que DuckDB para o perfil e o catálogo?** A base de um ano cabe num laptop. O diagnóstico usa `SUMMARIZE` sobre o CSV e o catálogo consulta diretamente os Parquet da gold.
 
 ## 📚 Referências
 

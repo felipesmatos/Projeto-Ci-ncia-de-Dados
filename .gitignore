@@ -19,3 +19,5 @@ wheels/
 
 # bronze: CSV coletado e o metadado ao lado
 data/raw/
+/.quarto/
+**/*.quarto_ipynb

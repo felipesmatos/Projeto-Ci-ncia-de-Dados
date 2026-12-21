@@ -1,0 +1,322 @@
+---
+lang: pt-BR
+pagetitle: "Chuva e sol nas rodovias federais | Etapa 3"
+format:
+  typst:
+    papersize: a4
+    margin:
+      x: 21mm
+      top: 23mm
+      bottom: 22mm
+    fontsize: 11pt
+  html:
+    embed-resources: true
+    theme: cosmo
+    toc: false
+  docx:
+    reference-doc: modelo-relatorio.docx
+jupyter: python3
+execute:
+  echo: false
+  warning: false
+  daemon: false
+---
+
+```{=typst}
+#set text(fill: rgb("#273342"), size: 12pt, font: ("Libertinus Serif", "New Computer Modern"))
+#set par(justify: false, leading: 0.70em, spacing: 0.95em)
+#let azul = rgb("#1B58BE")
+#let cinza = rgb("#556171")
+#let fonte = "Arial"
+#set page(
+  header: [
+    #set text(font: fonte, size: 9pt, fill: cinza)
+    #text(fill: azul, weight: "bold")[IFMA  /  SISTEMAS DE INFORMAÇÃO] #h(1fr) Introdução à Ciência de Dados
+    #v(3pt)
+    #line(length: 100%, stroke: 0.6pt + rgb("#CAD0D8"))
+  ],
+  footer: [
+    #set text(font: fonte, size: 9pt, fill: cinza)
+    #line(length: 100%, stroke: 0.6pt + rgb("#CAD0D8"))
+    #v(3pt)
+    PRF   /   Rodovias federais   ·   Dezembro de 2025 #h(1fr) #context counter(page).display("1 / 1", both: true)
+  ],
+)
+#show heading: set text(font: fonte, fill: rgb("#182536"))
+#show heading.where(level: 1): set text(size: 26pt, fill: azul)
+#show heading.where(level: 2): set text(size: 16pt)
+#show heading.where(level: 3): set text(size: 12pt, fill: azul)
+#show table: set text(font: fonte, size: 9.5pt)
+#show table: set par(leading: 0.45em)
+#set table(fill: (_, y) => if y == 0 { rgb("#E2EBFA") } else if calc.even(y) { rgb("#F3F5F8") })
+#show table.cell.where(y: 0): set text(weight: "bold", fill: azul)
+#show figure.caption: set text(font: fonte, size: 9pt, fill: cinza)
+#show link: set text(fill: azul)
+```
+
+```{python}
+#| label: preparacao
+#| output: false
+import json
+import sys
+from pathlib import Path
+from math import isclose
+
+import matplotlib.pyplot as plt
+import pandas as pd
+from IPython.display import Markdown, display
+sys.path.insert(0, str(Path("src").resolve()))
+from catalogo import CARTOES, CONTAGENS_UF, METRICAS, consulta, por_uf, conferir
+
+# Como no modelo RetailCo, títulos e textos só seguem se os dados os sustentarem.
+conferir()
+analise = json.loads(Path("analises/resultados.json").read_text(encoding="utf-8"))
+testes = analise["testes"]
+taxa = testes["taxa_vitimas"]
+lo, hi = taxa["ic95"]
+dezembro = "ano = 2025 AND mes = 12"
+filtro = "grupo IN ('chuva', 'sol')"
+serie = consulta("com_vitimas", ["mes", "clima"], f"ano = 2025 AND {filtro}")
+serie = serie.pivot(index="mes", columns="clima", values="com_vitimas")
+dados = consulta(CARTOES + ["media_mortos", "media_feridos"], ["clima"],
+                 f"{dezembro} AND {filtro}").set_index("clima")
+chuva, sol = dados.loc["chuva"], dados.loc["sol"]
+ufs = por_uf().query("ano == 2025 and mes == 12").set_index("uf").sort_index()
+pares = consulta(list(CONTAGENS_UF), recorte=dezembro).iloc[0]
+geral = consulta(CARTOES + [c + "_mom" for c in CARTOES], ["ano", "mes"])
+geral = geral.query("ano == 2025").set_index("mes")
+mes = geral.loc[12]
+claro = consulta("acidentes", recorte=f"{dezembro} AND clima = 'céu claro'")
+
+# Conferência adicional sobre o arquivo que o navegador realmente lê.
+js = Path("painel/visoes.js").read_text(encoding="utf-8").strip()
+painel = json.loads(js.removeprefix("window.VISOES = ").removesuffix(";"))
+assert painel["ano"] == 2025 and painel["cartoes"] == CARTOES
+assert [p["mes"] for p in painel["periodos"]] == list(range(1, 13))
+for periodo in painel["periodos"]:
+    assert set(periodo["geral"]) == set(geral.columns)
+    for chave, valor in periodo["geral"].items():
+        referencia = geral.at[periodo["mes"], chave]
+        assert (pd.isna(referencia) if valor is None else isclose(valor, referencia, abs_tol=1e-9)), (
+            f"Painel divergente em {chave}. Rode src/painel.py antes de renderizar."
+        )
+
+assert analise["inicio"] == "2025-12-01" and analise["fim_exclusivo"] == "2026-01-01"
+assert serie.index.tolist() == list(range(1, 13))
+assert serie.chuva.idxmax() == 12 and chuva.com_vitimas > sol.com_vitimas
+assert serie.index[serie.sol > serie.chuva].tolist() == [2, 7]
+assert serie.chuva.max() <= 760 and serie.sol.max() <= 760
+assert chuva.taxa_vitimas < sol.taxa_vitimas and lo < 0 < hi
+assert set(analise["vereditos"].values()) == {"os dados não decidem"}
+assert ufs.loc["MG", "diferenca_pp"] > 0 > ufs.loc["SC", "diferenca_pp"]
+assert pares.comparaveis == testes["maioria_ufs"]["comparaveis"]
+assert pares.chuva_maior == testes["maioria_ufs"]["chuva_maior"]
+assert pares.empates == 1 and ufs.loc["AP", "n_sol"] == 1
+assert ufs.com_vitimas_uf.idxmax() == "MG"
+assert chuva.media_mortos > sol.media_mortos and chuva.media_feridos > sol.media_feridos
+assert all(t["ic95"][0] < 0 < t["ic95"][1] for t in testes.values())
+for clima, coluna in [("chuva", "a"), ("sol", "b")]:
+    for k, n in analise["amostras"][clima].items():
+        assert dados.at[clima, k] == n
+    for k in ["taxa_vitimas", "media_mortos", "media_feridos"]:
+        escala = 100 if k == "taxa_vitimas" else 1
+        assert abs(dados.at[clima, k] * escala - testes[k][coluna]) < 1e-8
+
+def numero(n, casas=0, sinal=False):
+    if pd.isna(n):
+        return "—"
+    valor = format(n, ("+" if sinal else "") + f",.{casas}f")
+    return valor.translate(str.maketrans(".,-", ",.−"))
+
+def pct(n):
+    return numero(100 * n, 2) + "%" if pd.notna(n) else "—"
+
+def tabela(colunas, linhas, larguras=None):
+    """Tabela em Markdown para PDF, HTML e DOCX."""
+    larguras = larguras or [4] * len(colunas)
+    divisor = [":" + "-" * larguras[0]] + ["-" * n + ":" for n in larguras[1:]]
+    display(Markdown("\n".join("| " + " | ".join(linha) + " |"
+                              for linha in [colunas, divisor, *linhas])))
+
+AZUL, CINZA, TEXTO = "#1B58BE", "#798493", "#344050"
+plt.rcParams.update({"font.size": 10, "text.color": TEXTO, "xtick.color": TEXTO,
+                     "ytick.color": TEXTO, "axes.spines.top": False,
+                     "axes.spines.bottom": False, "axes.spines.left": False,
+                     "axes.spines.right": False, "figure.dpi": 160,
+                     "savefig.dpi": 240})
+```
+
+::: {.content-visible when-format="html"}
+IFMA · Sistemas de Informação · Introdução à Ciência de Dados
+:::
+
+**Atividade prática da Etapa 3: da gold ao cliente**
+
+# Dezembro teve mais acidentes com vítimas na chuva do que no sol
+
+Relatório para a coordenação operacional da Polícia Rodoviária Federal
+
+Felipe Silva Matos · 20231SI0029  
+Guilherme José Feitosa Silva Nussrala · 20231SI0020  
+Pedro Julius de Sousa Machado · 20231SI0010
+
+## Resumo
+
+**O volume local de acidentes com vítimas ajuda a planejar os plantões, mas os dados de dezembro não justificam um reforço nacional baseado apenas na previsão de chuva.**
+
+Em dezembro de 2025, a PRF registrou `{python} numero(chuva.com_vitimas)` acidentes com vítimas na chuva e `{python} numero(sol.com_vitimas)` no sol. Entre os acidentes registrados, a proporção com vítimas foi de `{python} pct(chuva.taxa_vitimas)` na chuva e `{python} pct(sol.taxa_vitimas)` no sol.
+
+## Na chuva, o pico do ano foi em dezembro
+
+```{python}
+#| label: fig-volume
+#| fig-cap: "Acidentes com vítimas por mês, Brasil, 2025. Dados tratados do DATATRAN, PRF."
+#| fig-alt: "As séries mensais mostram que os registros com vítimas na chuva atingiram seu maior valor em dezembro."
+fig, ax = plt.subplots(figsize=(7, 2.9))
+ax.set_axisbelow(True)
+ax.grid(axis="y", color="#E1E5EB", linewidth=0.8)
+for nome, cor in [("sol", CINZA), ("chuva", AZUL)]:
+    valores = serie[nome]
+    ax.plot(serie.index, valores, color=cor, lw=2, marker="o", ms=4)
+    ax.text(12.24, valores.loc[12], f"{nome.capitalize()}  {numero(valores.loc[12])}",
+            color=cor, weight="bold", va="center")
+ax.set(xticks=serie.index, xticklabels="Jan Fev Mar Abr Mai Jun Jul Ago Set Out Nov Dez".split(),
+       xlim=(0.75, 14.55), ylim=(0, 760), yticks=[0, 200, 400, 600])
+ax.tick_params(length=0, pad=7)
+plt.show()
+```
+
+Só em fevereiro e julho houve mais acidentes com vítimas no sol do que na chuva. Na chuva, o total passou de `{python} numero(serie.at[11, "chuva"])` em novembro para `{python} numero(serie.at[12, "chuva"])` em dezembro. Cada caso representa uma ocorrência com pelo menos uma pessoa ferida ou morta, independentemente do número de vítimas.
+
+O gráfico compara apenas os registros de **chuva** e **sol**. A PRF classifica **céu claro** separadamente, inclusive à noite. Só essa categoria reúne `{python} numero(claro)` dos `{python} numero(mes.acidentes)` acidentes de dezembro, com ou sem vítimas.
+
+{{< pagebreak >}}
+
+## A diferença entre as taxas permanece incerta
+
+O total de acidentes registrados na chuva também foi maior. Dos `{python} numero(chuva.acidentes)` acidentes na chuva, `{python} numero(chuva.com_vitimas)` tiveram vítimas. No sol, foram `{python} numero(sol.com_vitimas)` de `{python} numero(sol.acidentes)`. Ao dividir cada contagem pelo total do próprio clima, a ordem se inverte.
+
+A taxa observada na chuva ficou **`{python} numero(abs(taxa["diferenca"]), 2)` ponto percentual abaixo** da taxa no sol. O intervalo de 95% é compatível tanto com uma taxa menor quanto com uma taxa maior na chuva.
+
+```{python}
+#| label: fig-incerteza
+#| fig-cap: "Diferença entre as taxas de acidentes com vítimas, em pontos percentuais. O ponto marca a estimativa e a linha mostra o intervalo de 95% para dezembro de 2025."
+#| fig-alt: "O intervalo de confiança da diferença entre chuva e sol atravessa o zero."
+fig, ax = plt.subplots(figsize=(7, 1.95))
+ax.set(xlim=(-6.3, 6.3), ylim=(-0.54, 0.68), yticks=[], xticks=[])
+ax.axvline(0, color=CINZA, lw=1, linestyle="--", ymin=0.18, ymax=0.8)
+ax.hlines(0, lo, hi, color=AZUL, lw=3)
+ax.vlines([lo, hi], -0.09, 0.09, color=AZUL, lw=2)
+ax.scatter(taxa["diferenca"], 0, s=100, color=AZUL, edgecolor="white", zorder=3)
+for v in [lo, taxa["diferenca"], hi]:
+    ax.text(v, 0.17, numero(v, 2, True), ha="center", color=AZUL, weight="bold")
+ax.text(0, -0.45, "Zero", ha="center", color=TEXTO, fontsize=9)
+for x, rotulo in [(-3.65, "Taxa menor na chuva"), (3.65, "Taxa maior na chuva")]:
+    ax.text(x, -0.45, rotulo, ha="center", color=TEXTO, fontsize=9)
+plt.show()
+```
+
+Para rever o planejamento, a equipe definiu como relevante uma diferença de pelo menos `{python} numero(taxa["minimo"])` pontos percentuais. O intervalo vai de `{python} numero(lo, 2)` a `{python} numero(hi, 2, True)` pontos. Ele inclui zero e diferenças relevantes para os dois lados. **Dezembro não permite concluir que as taxas sejam iguais.**
+
+## O que os registros deixam em aberto
+
+Uma pergunta decisiva para a operação é quantos veículos circularam sob cada condição. O DATATRAN registra os acidentes, mas não informa quantas viagens ocorreram na chuva ou no sol. Assim, o risco por viagem e o efeito do clima permanecem desconhecidos.
+
+O conjunto analisado também exclui acidentes com mais de seis mortos ou mais de treze feridos, separados na etapa de tratamento. Para dimensionar o atendimento a eventos extremos, a coordenação precisaria consultar esses registros à parte.
+
+## Antes de mudar a escala, compare trechos e horários
+
+**Na próxima revisão de escala, peça às equipes regionais que identifiquem os trechos e turnos com mais acidentes com vítimas.** Comece por Minas Gerais, que teve o maior volume de dezembro quando se consideram todos os climas, com `{python} numero(ufs.at["MG", "com_vitimas_uf"])` casos. Consulte os registros originais para localizar as ocorrências por rodovia, quilômetro e horário.
+
+Cruze esses registros com contagens de tráfego e observações do tempo nos mesmos trechos e turnos. Se a concentração persistir em períodos comparáveis, teste um reforço local e acompanhe os acidentes com vítimas e as mortes antes de ampliar a medida.
+
+{{< pagebreak >}}
+
+```{=typst}
+#set text(size: 11pt)
+```
+
+## Anexo A · Acidentes com vítimas por UF
+
+**Brasil, dezembro de 2025.** A coluna “Com vítimas” inclui todas as condições meteorológicas. As duas colunas de acidentes contam as ocorrências de cada clima, inclusive as sem vítimas. Cada taxa usa o total do respectivo clima. A diferença é a taxa da chuva menos a do sol, em pontos percentuais (p.p.).
+
+```{python}
+#| label: tabela-ufs
+tabela(
+    ["UF", "Com vítimas", "Acid. chuva", "Taxa chuva", "Acid. sol", "Taxa sol", "Dif. (p.p.)"],
+    [[uf, numero(r.com_vitimas_uf), numero(r.n_chuva), pct(r.taxa_chuva),
+      numero(r.n_sol), pct(r.taxa_sol), numero(r.diferenca_pp, 2, True) if r.diferenca_pp else "0,00"]
+     for uf, r in ufs.iterrows()],
+    larguras=[7, 17, 16, 16, 14, 14, 15],
+)
+```
+
+A chuva teve taxa maior em `{python} numero(pares.chuva_maior)` das `{python} numero(pares.comparaveis)` UFs comparáveis. O sol teve taxa maior em `{python} numero(pares.sol_maior)` e houve um empate. Em `{python} numero(pares.sem_par)` UFs, o traço indica falta de registros em um dos climas.
+
+**Como ler a tabela.** Em Minas Gerais, a taxa foi maior na chuva. Em Santa Catarina, foi maior no sol. Verifique o tamanho dos grupos antes de comparar as taxas. No Amapá, a taxa no sol se baseia em apenas um acidente.
+
+{{< pagebreak >}}
+
+## Anexo B · O que dezembro permitiu testar
+
+A equipe formulou três previsões com os registros de janeiro a novembro de 2025 e reservou dezembro para o teste. O quadro mostra as diferenças entre chuva e sol, nessa ordem.
+
+```{python}
+#| label: tabela-testes
+uf_teste = testes["maioria_ufs"]
+def intervalo(k, casas):
+    return " a ".join(numero(n, casas, True) for n in testes[k]["ic95"])
+
+def linha_teste(k, nome, a, b, casas):
+    t = testes[k]
+    return [nome, a, b, numero(t["diferenca"], casas, True),
+            intervalo(k, casas), numero(t["p_valor"], 4)]
+
+tabela(
+    ["Medida", "Chuva", "Sol", "Diferença", "Intervalo de 95%", "p-valor"],
+    [linha_teste("taxa_vitimas", "H1 · Taxa", pct(chuva.taxa_vitimas), pct(sol.taxa_vitimas), 2),
+     linha_teste("media_mortos", "H2 · Mortos", numero(chuva.media_mortos, 4),
+                 numero(sol.media_mortos, 4), 4),
+     linha_teste("media_feridos", "H2 · Feridos", numero(chuva.media_feridos, 4),
+                 numero(sol.media_feridos, 4), 4)],
+    larguras=[24, 14, 14, 17, 28, 13],
+)
+```
+
+**H1 · A taxa na chuva não superaria a do sol.** A diferença em pontos percentuais seguiu a direção prevista, mas o intervalo inclui zero.
+
+**H2 · As duas médias seriam maiores na chuva.** As médias de mortos e de feridos por acidente ficaram acima das do sol. Os dois intervalos incluem zero. As médias consideram todos os acidentes de cada clima.
+
+**H3 · A taxa na chuva não superaria a do sol na maioria das UFs.** A parcela observada de UFs com taxa maior na chuva foi de `{python} numero(uf_teste["a"], 2)`%. A distância até 50% foi de `{python} numero(uf_teste["diferenca"], 2, True)` p.p., com intervalo de 95% de `{python} intervalo("maioria_ufs", 2)` p.p. e p-valor de `{python} numero(uf_teste["p_valor"], 4)`.
+
+**Nas três hipóteses, `{python} analise["vereditos"]["H1"]`.** A regra exige p-valor bilateral abaixo de `{python} numero(analise["alfa"], 2)` e intervalo inteiro além do mínimo de decisão em uma direção. A equipe fixou mínimos de `{python} numero(taxa["minimo"])` p.p. para H1, `{python} numero(testes["media_mortos"]["minimo"], 2)` morte e `{python} numero(testes["media_feridos"]["minimo"], 2)` ferido por acidente para H2 e `{python} numero(uf_teste["minimo"])` p.p. para H3.
+
+Para H1 e H2, a equipe usou `{python} numero(analise["repeticoes"])` reamostragens por clima para os intervalos e o mesmo número de permutações para os testes. Em H3, cada UF comparável teve o mesmo peso no intervalo de Wilson e no teste binomial exato. O empate conta no total de UFs.
+
+### Conferência da Visão geral com o catálogo
+
+```{python}
+#| label: tabela-painel
+def cartao(k, valor):
+    return pct(valor) if METRICAS[k]["unidade"] == "%" else numero(valor)
+
+tabela(
+    ["Período"] + [METRICAS[k]["rotulo"] for k in CARTOES],
+    [["Novembro"] + [cartao(k, geral.at[11, k]) for k in CARTOES],
+     ["Dezembro"] + [cartao(k, mes[k]) for k in CARTOES],
+     ["Variação"] + [numero(mes[k + "_mom"], 2, True) +
+                    (" p.p." if METRICAS[k + "_mom"]["comparacao"] == "p.p." else "%")
+                    for k in CARTOES]],
+    larguras=[18, 16, 20, 26, 14, 14],
+)
+```
+
+## Para o professor
+
+**Mudanças desde a Etapa 2.** Testamos as previsões em dezembro na base tratada, reunimos as métricas da camada gold no catálogo e usamos as mesmas consultas no painel e no relatório. O catálogo confere as métricas com a base tratada.
+
+**Dificuldade.** Algumas UFs tinham poucos acidentes em um clima ou nenhum. Mantivemos os tamanhos dos grupos na tabela e deixamos sem taxa os grupos vazios. Só as UFs com os dois climas participaram do teste de maioria.
+
+**Uso de IA.** Usamos o Codex, da OpenAI, para implementar a análise, o catálogo e o painel, escrever testes, adaptar o modelo do RetailCo, elaborar o relatório em Quarto e os slides e revisar os arquivos gerados.
+
+[Dados abertos da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf) · [Repositório do projeto](https://github.com/felipesmatos/Projeto-Ci-ncia-de-Dados)

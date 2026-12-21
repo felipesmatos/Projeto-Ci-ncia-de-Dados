@@ -12,6 +12,7 @@ dependencies = [
     "duckdb>=1.5.5",
     "gdown>=6.4.1",
     "jupyter>=1.1.1",
+    "numpy>=2.0",
     "pandas>=3.0.6",
     "pandera>=0.34.0",
     "pyarrow>=25.0.1",

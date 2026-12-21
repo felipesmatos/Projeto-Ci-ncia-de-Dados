@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rodovias federais · Acidentes em 2025</title>
+  <link rel="stylesheet" href="estilo.css">
+  <script defer src="visoes.js"></script>
+  <script defer src="painel.js"></script>
+</head>
+<body>
+  <header>
+    <div class="linha limite">
+      <a class="marca" href="#geral" aria-label="Rodovias federais, visão geral">
+        <svg viewBox="0 0 40 40" width="39" height="39" aria-hidden="true">
+          <rect width="40" height="40" rx="11" fill="#2559dc"/>
+          <path d="M6 32 14 8h2l-5 24zm28 0L26 8h-2l5 24zM19 8h2v4h-2zm0 8h2v6h-2zm-.5 11h3v6h-3z" fill="white"/>
+        </svg>
+        <span>Rodovias federais<small>Acidentes no Brasil</small></span>
+      </a>
+      <nav aria-label="Visões do painel">
+        <a href="#geral"><i data-icone="grade"></i>Visão geral</a>
+        <a href="#clima"><i data-icone="chuva"></i>Chuva e sol</a>
+        <a href="#gravidade"><i data-icone="pulso"></i>Gravidade</a>
+        <a href="#ufs"><i data-icone="mapa"></i>Por UF</a>
+      </nav>
+      <button type="button" class="link" id="sobre"><i data-icone="info"></i>Sobre os dados</button>
+    </div>
+  </header>
+  <main class="limite">
+    <noscript>Ative o JavaScript para consultar o painel.</noscript>
+    <p id="erro" hidden>Dados indisponíveis. Execute <code>uv run python src/painel.py</code> e recarregue a página.</p>
+    <div class="topo linha">
+      <div aria-live="polite">
+        <h1 id="titulo"></h1>
+        <p id="contexto"></p>
+      </div>
+      <div class="acoes">
+        <label class="seletor periodo"><i data-icone="calendario"></i>
+          <select id="mes" aria-label="Mês de referência"></select>
+          <i data-icone="seta"></i>
+        </label>
+        <button type="button" class="primario" id="baixar"><i data-icone="baixar"></i>Baixar CSV</button>
+      </div>
+    </div>
+    <section id="aba-geral" hidden aria-label="Visão geral">
+      <div id="cartoes" class="grade"></div>
+      <div class="graficos grade">
+        <article class="bloco">
+          <div class="linha cabecalho">
+            <div><h2>Evolução mensal</h2><p>Todas as condições meteorológicas</p></div>
+            <label class="seletor">
+              <select id="indicador" aria-label="Indicador da evolução mensal"></select>
+              <i data-icone="seta"></i>
+            </label>
+          </div>
+          <figure id="serie"></figure>
+        </article>
+        <article class="bloco ranking">
+          <div class="linha cabecalho">
+            <div><h2>Acidentes com vítimas por UF</h2><p>As cinco UFs com mais registros</p></div>
+            <a href="#ufs" class="link">Ver todas <i data-icone="direita"></i></a>
+          </div>
+          <div id="barras"></div>
+        </article>
+      </div>
+      <article class="bloco faixa linha">
+        <div><h2>Chuva e sol</h2><p>Acidentes com vítimas e taxa por clima</p></div>
+        <div class="dupla" id="destaques"></div>
+        <a class="link" href="#clima">Comparar climas <i data-icone="direita"></i></a>
+      </article>
+    </section>
+    <section id="comparacao" hidden aria-label="Comparação entre chuva e sol">
+      <div id="pares" class="grade"></div>
+      <div class="graficos grade">
+        <article class="bloco">
+          <div class="linha cabecalho">
+            <div>
+              <h2 id="titulo-serie"></h2>
+              <div class="legenda"><span>Chuva</span><span>Sol</span></div>
+            </div>
+            <label class="seletor">
+              <select id="medida" aria-label="Medida por clima"></select>
+              <i data-icone="seta"></i>
+            </label>
+          </div>
+          <figure id="serie-clima"></figure>
+        </article>
+        <article class="bloco">
+          <div class="cabecalho"><h2>Comparação do mês</h2><p id="subtabela"></p></div>
+          <table id="tabela-clima"></table>
+        </article>
+      </div>
+      <p class="nota"><i data-icone="info"></i><span id="nota-clima"></span></p>
+    </section>
+    <section id="aba-ufs" hidden aria-label="Resultados por unidade federativa">
+      <div id="resumo" class="grade"></div>
+      <article class="bloco">
+        <div class="linha cabecalho">
+          <div><h2>Resultados por UF</h2><p>O total inclui todos os climas. A diferença é a taxa na chuva menos a taxa no sol.</p></div>
+          <label class="seletor">
+            <select id="regiao" aria-label="Filtrar tabela por região"></select>
+            <i data-icone="seta"></i>
+          </label>
+        </div>
+        <div class="rolagem" tabindex="0" aria-label="Tabela com rolagem horizontal">
+          <table id="tabela-ufs"></table>
+        </div>
+      </article>
+      <p class="nota"><i data-icone="info"></i>Uma taxa pode refletir poucos acidentes. O traço indica que falta um dos climas. A seleção de região filtra apenas a tabela e seu CSV.</p>
+    </section>
+    <footer class="linha">
+      <span>Fonte: PRF · DATATRAN 2025 · Registros após tratamento</span>
+      <span>Dados descritivos. A base não mede o tráfego em cada clima.</span>
+    </footer>
+  </main>
+  <dialog id="metodo" aria-labelledby="metodo-titulo">
+    <div class="linha">
+      <h2 id="metodo-titulo">Sobre os dados</h2>
+      <button class="link" id="fechar" aria-label="Fechar"><i data-icone="fechar"></i></button>
+    </div>
+    <h3>O que está na base?</h3>
+    <p>Acidentes registrados pela Polícia Rodoviária Federal em 2025, agrupados por ocorrência. O tratamento exclui neve e granizo e separa em quarentena ocorrências com mais de 6 mortos ou 13 feridos. Os totais refletem esse recorte.</p>
+    <h3>Como ler a taxa?</h3>
+    <p>É o percentual de acidentes com pelo menos uma vítima ferida ou fatal entre os acidentes do mesmo recorte. Cada ocorrência entra apenas uma vez. As médias de mortos e feridos incluem acidentes sem vítimas.</p>
+    <h3>Como comparar os meses?</h3>
+    <p>As contagens variam em porcentagem e a taxa em pontos percentuais (p.p.). A referência é o mês anterior. Janeiro não tem comparação na base de 2025. Os totais mensais não são ajustados pela quantidade de dias.</p>
+    <h3>Chuva e sol</h3>
+    <p>A visão geral inclui todas as condições. A comparação usa só os rótulos “chuva” e “sol” da PRF. “Céu claro” inclui ocorrências noturnas e fica separado. Os registros não permitem estimar o risco por viagem ou afirmar que o clima causou as diferenças.</p>
+    <a class="link" href="https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf" target="_blank" rel="noopener">Dados abertos da PRF <i data-icone="direita"></i></a>
+  </dialog>
+</body>
+</html>

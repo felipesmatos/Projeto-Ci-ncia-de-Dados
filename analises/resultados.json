@@ -1,0 +1,121 @@
+{
+  "inicio": "2025-12-01",
+  "fim_exclusivo": "2026-01-01",
+  "semente": 20251201,
+  "repeticoes": 20000,
+  "alfa": 0.05,
+  "amostras": {
+    "chuva": {
+      "acidentes": 797,
+      "com_vitimas": 675
+    },
+    "sol": {
+      "acidentes": 431,
+      "com_vitimas": 369
+    }
+  },
+  "testes": {
+    "taxa_vitimas": {
+      "grupos": [
+        "chuva",
+        "sol"
+      ],
+      "a": 84.69259723964868,
+      "b": 85.61484918793504,
+      "diferenca": -0.9222519482863589,
+      "ic95": [
+        -4.968166587580458,
+        3.230210738063566
+      ],
+      "p_valor": 0.6779661016949152,
+      "minimo": 2.0,
+      "unidade": "p.p.",
+      "veredito": "os dados não decidem"
+    },
+    "media_mortos": {
+      "grupos": [
+        "chuva",
+        "sol"
+      ],
+      "a": 0.08030112923462986,
+      "b": 0.05336426914153132,
+      "diferenca": 0.026936860093098536,
+      "ic95": [
+        -0.005049678754726967,
+        0.058425592491564794
+      ],
+      "p_valor": 0.1424928753562322,
+      "minimo": 0.01,
+      "unidade": "morto/acidente",
+      "veredito": "os dados não decidem"
+    },
+    "media_feridos": {
+      "grupos": [
+        "chuva",
+        "sol"
+      ],
+      "a": 1.2810539523212046,
+      "b": 1.1832946635730859,
+      "diferenca": 0.09775928874811868,
+      "ic95": [
+        -0.02470422727921125,
+        0.21896984632045316
+      ],
+      "p_valor": 0.15379231038448077,
+      "minimo": 0.05,
+      "unidade": "ferido/acidente",
+      "veredito": "os dados não decidem"
+    },
+    "maioria_ufs": {
+      "grupos": [
+        "% de UFs com taxa maior na chuva",
+        "maioria simples (%)"
+      ],
+      "a": 54.54545454545454,
+      "b": 50.0,
+      "diferenca": 4.54545454545454,
+      "ic95": [
+        -15.340204679265051,
+        23.079705819186678
+      ],
+      "p_valor": 0.8318119049072266,
+      "minimo": 10.0,
+      "unidade": "p.p.",
+      "veredito": "os dados não decidem",
+      "comparaveis": 22,
+      "chuva_maior": 12,
+      "empates": 1,
+      "ufs_chuva_maior": [
+        "AP",
+        "CE",
+        "GO",
+        "MG",
+        "MS",
+        "PA",
+        "PE",
+        "PI",
+        "PR",
+        "RJ",
+        "RO",
+        "TO"
+      ],
+      "ufs_com_um_clima": [
+        "AC",
+        "AL",
+        "AM",
+        "RR",
+        "SE"
+      ]
+    }
+  },
+  "previsoes": {
+    "H1": "A taxa de acidentes com vítimas na chuva não supera a do sol.",
+    "H2": "As médias de mortos e de feridos por acidente são ambas maiores na chuva.",
+    "H3": "A chuva não supera a taxa de vítimas do sol na maioria das UFs comparáveis."
+  },
+  "vereditos": {
+    "H1": "os dados não decidem",
+    "H2": "os dados não decidem",
+    "H3": "os dados não decidem"
+  }
+}
