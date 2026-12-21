@@ -160,6 +160,8 @@ Felipe Silva Matos · 20231SI0029
 Guilherme José Feitosa Silva Nussrala · 20231SI0020  
 Pedro Julius de Sousa Machado · 20231SI0010
 
+[Dados abertos da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf) · [Repositório do projeto](https://github.com/felipesmatos/Projeto-Ci-ncia-de-Dados)
+
 ## Resumo
 
 **O volume local de acidentes com vítimas ajuda a planejar os plantões, mas os dados de dezembro não justificam um reforço nacional baseado apenas na previsão de chuva.**
@@ -311,12 +313,11 @@ tabela(
 )
 ```
 
-## Para o professor
+## Mudanças desde a Etapa 2.
+ Testamos as previsões em dezembro na base tratada, reunimos as métricas da camada gold no catálogo e usamos as mesmas consultas no painel e no relatório. O catálogo confere as métricas com a base tratada.
 
-**Mudanças desde a Etapa 2.** Testamos as previsões em dezembro na base tratada, reunimos as métricas da camada gold no catálogo e usamos as mesmas consultas no painel e no relatório. O catálogo confere as métricas com a base tratada.
+## Dificuldade.
+ Algumas UFs tinham poucos acidentes em um clima ou nenhum. Mantivemos os tamanhos dos grupos na tabela e deixamos sem taxa os grupos vazios. Só as UFs com os dois climas participaram do teste de maioria.
 
-**Dificuldade.** Algumas UFs tinham poucos acidentes em um clima ou nenhum. Mantivemos os tamanhos dos grupos na tabela e deixamos sem taxa os grupos vazios. Só as UFs com os dois climas participaram do teste de maioria.
-
-**Uso de IA.** Usamos o Codex, da OpenAI, para implementar a análise, o catálogo e o painel, escrever testes, adaptar o modelo do RetailCo, elaborar o relatório em Quarto e os slides e revisar os arquivos gerados.
-
-[Dados abertos da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf) · [Repositório do projeto](https://github.com/felipesmatos/Projeto-Ci-ncia-de-Dados)
+## Uso de IA.
+ Usamos o Codex, da OpenAI, para implementar a análise, o catálogo e o painel, escrever testes, adaptar o modelo do RetailCo, elaborar o relatório em Quarto e os slides e revisar os arquivos gerados.

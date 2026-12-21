@@ -13,6 +13,11 @@ wheels/
 *.csv
 *.zip
 *.parquet
+analises/*.pdf
+analises/*.html
+docs/apresentacao/*.pptx
+docs/apresentacao/*.md
+docs/*.pdf
 
 # segredo local; a fonte não exige chave (veja .env.example)
 .env
