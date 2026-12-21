@@ -79,7 +79,7 @@ print(f"parte guardada, dezembro de 2025: {total - exploracao}")
 print(f"views: acidentes={exploracao}, base={con.sql('SELECT count(*) FROM base').fetchone()[0]}, vitimas={con.sql('SELECT count(*) FROM vitimas').fetchone()[0]}")
 ```
 
-A contagem de dezembro é só o tamanho do corte. Nenhuma coluna da parte guardada é lida daqui em diante.
+A contagem de dezembro é só o tamanho do corte. Daqui em diante, as análises usam somente registros anteriores ao corte.
 
 ## 2. Perguntas
 
@@ -205,7 +205,7 @@ print(
 
 A linha `Leitura` sai da view `base`. Dezembro não entra.
 
-Na varredura, a expectativa da seção 2 não se confirma. Em contagem, a chuva tem mais acidentes com vítimas (4.697) do que o sol (3.318). A taxa vai no outro sentido: 83,46% na chuva e 88,03% no sol. O rótulo `sol` não é o grosso do arquivo. De janeiro a novembro, `céu claro` sozinho tem 42.275 ocorrências. A pergunta continua sendo chuva contra sol, que é o par declarado na Etapa 1.
+Na varredura, a expectativa da seção 2 não se confirma. Em contagem, a chuva tem mais acidentes com vítimas (4.697) do que o sol (3.318). A taxa vai no outro sentido: 83,46% na chuva e 88,03% no sol. O rótulo `sol` não é o grosso do arquivo. De janeiro a novembro, `céu claro` sozinho tem 42.275 ocorrências. A seção 3.5 decide se esse rótulo entra no grupo do tempo bom. A pergunta das hipóteses continua sendo chuva contra sol, que é o par declarado na Etapa 1.
 
 ### 3.3 Pergunta 2 — mortos e feridos
 
@@ -347,9 +347,135 @@ print(
 
 Na varredura, a expectativa não se confirma. A taxa da chuva é maior em 5 das 27 UFs: MG, MT, PE, RN e RR. Nas outras 22, a taxa do sol é maior. No Sul, SC, PR e RS ficam com o sol acima da chuva. PE decide por menos de um ponto percentual (81,00% contra 80,93%).
 
+### 3.5 Decisão: `céu claro` não entra no grupo do sol
+
+Esta decisão vem antes de abrir dezembro. Ela usa só a view `base`, de janeiro a novembro. O grupo muda as três comparações, então precisa estar escrito agora.
+
+`céu claro` fica de fora do grupo do tempo bom. O motivo não é o volume. De janeiro a novembro o rótulo tem 42.275 ocorrências, contra 3.769 de `sol`. O motivo é o comportamento.
+
+```{python}
+# | label: ceu-claro
+print("condição, janeiro a novembro, view base")
+print(
+    con.sql("""
+        SELECT condicao_metereologica,
+               count(*) AS acidentes,
+               count(*) FILTER (WHERE com_vitimas) AS com_vitimas,
+               round(100.0 * count(*) FILTER (WHERE com_vitimas) / count(*), 2) AS taxa,
+               round(avg(mortos), 4) AS media_mortos,
+               round(avg(feridos), 4) AS media_feridos
+        FROM base
+        WHERE condicao_metereologica IN ('chuva', 'sol', 'céu claro')
+        GROUP BY 1
+        ORDER BY 1
+    """).df().to_string(index=False)
+)
+print()
+print("se céu claro entrasse no grupo do sol")
+print(
+    con.sql("""
+        SELECT CASE
+                   WHEN condicao_metereologica = 'chuva' THEN 'chuva'
+                   ELSE 'sol ou céu claro'
+               END AS grupo,
+               count(*) AS acidentes,
+               count(*) FILTER (WHERE com_vitimas) AS com_vitimas,
+               round(100.0 * count(*) FILTER (WHERE com_vitimas) / count(*), 2) AS taxa,
+               round(avg(mortos), 4) AS media_mortos,
+               round(avg(feridos), 4) AS media_feridos
+        FROM base
+        WHERE condicao_metereologica IN ('chuva', 'sol', 'céu claro')
+        GROUP BY 1
+        ORDER BY 1
+    """).df().to_string(index=False)
+)
+print()
+ufs_ceu = con.sql("""
+    SELECT uf,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica = 'sol' AND com_vitimas
+               ) / nullif(count(*) FILTER (WHERE condicao_metereologica = 'sol'), 0),
+               2
+           ) AS taxa_sol,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica = 'céu claro' AND com_vitimas
+               ) / nullif(count(*) FILTER (WHERE condicao_metereologica = 'céu claro'), 0),
+               2
+           ) AS taxa_ceu
+    FROM base
+    WHERE condicao_metereologica IN ('sol', 'céu claro')
+    GROUP BY uf
+""").df().dropna(subset=["taxa_sol", "taxa_ceu"])
+print(
+    f"taxa do sol maior que a de céu claro em "
+    f"{int((ufs_ceu['taxa_sol'] > ufs_ceu['taxa_ceu']).sum())} de {len(ufs_ceu)} UFs"
+)
+print()
+ufs_agregado = con.sql("""
+    SELECT uf,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica = 'chuva' AND com_vitimas
+               ) / nullif(count(*) FILTER (WHERE condicao_metereologica = 'chuva'), 0),
+               2
+           ) AS taxa_chuva,
+           round(
+               100.0 * count(*) FILTER (
+                   WHERE condicao_metereologica IN ('sol', 'céu claro') AND com_vitimas
+               ) / nullif(count(*) FILTER (
+                   WHERE condicao_metereologica IN ('sol', 'céu claro')
+               ), 0),
+               2
+           ) AS taxa_agregado
+    FROM base
+    WHERE condicao_metereologica IN ('chuva', 'sol', 'céu claro')
+    GROUP BY uf
+""").df().dropna(subset=["taxa_chuva", "taxa_agregado"])
+print(
+    f"se céu claro entrasse no grupo, a taxa da chuva superaria a do grupo em "
+    f"{int((ufs_agregado['taxa_chuva'] > ufs_agregado['taxa_agregado']).sum())} "
+    f"de {len(ufs_agregado)} UFs"
+)
+```
+
+```{python}
+# | label: ceu-claro-fase
+# fase_dia não está na trusted. A leitura abaixo usa o CSV bruto, fica só
+# com os ids da view acidentes e não abre dezembro.
+bruto = pd.read_csv("data/raw/datatran2025.csv", sep=";", encoding="latin1")
+bruto["condicao_metereologica"] = (
+    bruto["condicao_metereologica"].str.strip().str.lower()
+)
+ids = set(con.sql("SELECT id FROM acidentes").df()["id"])
+jan_nov = bruto.loc[bruto["id"].isin(ids)]
+print("fase_dia, ids da view acidentes, CSV bruto")
+print(
+    pd.crosstab(
+        jan_nov["condicao_metereologica"],
+        jan_nov["fase_dia"],
+    ).loc[["sol", "céu claro"]].to_string()
+)
+for rotulo in ("sol", "céu claro"):
+    fatia = jan_nov.loc[jan_nov["condicao_metereologica"] == rotulo]
+    noite = int((fatia["fase_dia"] == "Plena Noite").sum())
+    dia = 100.0 * (fatia["fase_dia"] == "Pleno dia").mean()
+    print(
+        f"{rotulo}: pleno dia {dia:.2f}%, plena noite {noite} "
+        f"de {len(fatia)}"
+    )
+```
+
+A PRF publica `sol` e `céu claro` como rótulos diferentes. Na exploração, a taxa de vítimas é 88,03% no sol e 84,55% no céu claro. A média de mortos é 0,0698 no sol e 0,0838 no céu claro. Em 21 das 27 UFs a taxa do sol fica acima da de céu claro. Os dois rótulos não medem a mesma coisa.
+
+Juntar os dois mudaria as três comparações de janeiro a novembro. A taxa da chuva continuaria abaixo da do grupo agregado (83,46% contra 84,84%). A média de mortos da chuva deixaria de ficar acima (0,0734 contra 0,0826). A taxa da chuva superaria a do grupo em 7 UFs, não em 5. Essa troca misturaria um rótulo diurno com o rótulo mais frequente do arquivo, e dezembro testaria outra pergunta.
+
+No arquivo bruto, só com os ids da view `acidentes`, `sol` aparece em pleno dia em 97,29% das ocorrências e em plena noite em 8. `céu claro` aparece em plena noite em 14.581 ocorrências (34,49%). Céu claro à noite não é sol. Por isso `grupo` na `dim_clima` continua `chuva`, `sol` ou `outro`, e `céu claro` permanece em `outro`.
+
 ## 4. Quarentena
 
-O `transform.py` grava `data/quarentena/rejeitados_prf2025.parquet`. Estas linhas não estão na trusted e não entram nas views. A releitura só confere o que foi afastado e por quê.
+O `transform.py` grava `data/quarentena/rejeitados_prf2025.parquet`. Estas linhas não estão na trusted e não entram nas views. A releitura só confere o que foi afastado de janeiro a novembro e por quê, respeitando o mesmo corte temporal da exploração.
 
 ```{python}
 # | label: quarentena
@@ -359,13 +485,14 @@ if not QUARENTENA.exists():
     )
 
 rejeitados = pd.read_parquet(QUARENTENA)
-print(f"linhas: {len(rejeitados)}")
+rejeitados = rejeitados.loc[pd.to_datetime(rejeitados["data_inversa"]) < pd.Timestamp(CORTE)]
+print(f"linhas rejeitadas antes de {CORTE}: {len(rejeitados)}")
 print(rejeitados["motivo"].value_counts().to_string())
 print()
 print(rejeitados[["mortos", "feridos"]].describe().to_string())
 print()
 print(
-    "A quarentena desta carga é o corte de acidente extremo "
+    "A quarentena de janeiro a novembro tem como motivo o corte de acidente extremo "
     "(mortos > 6 ou feridos > 13), não um buraco de ausência. "
     "Ela fica fora da exploração e fora do gold."
 )
@@ -477,4 +604,4 @@ Uma linha cada. Não são investigadas aqui.
 - A fase do dia altera a taxa de vítimas na chuva?
 - O tipo de acidente, saída de pista ou colisão, explica a diferença entre chuva e sol?
 - A BR muda essa comparação dentro da mesma UF?
-- `céu claro` se comporta como `sol` na taxa de vítimas, ou é outra coisa?
+- Entre os acidentes de `céu claro` em pleno dia, a taxa de vítimas se aproxima da de `sol`?

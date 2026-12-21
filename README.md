@@ -20,7 +20,7 @@ Na camada trusted, essa pergunta usa três rótulos já publicados pela PRF:
 | Clima com sol | `condicao_metereologica = sol` |
 | Acidente com vítimas | `classificacao_acidente` diferente de `sem vítimas` — entra `com vítimas feridas` e `com vítimas fatais` |
 
-`céu claro`, `garoa/chuvisco`, `nublado`, `nevoeiro/neblina`, `vento` e `ignorado` ficam de fora dessa comparação: não são nem `chuva` nem `sol`.
+`céu claro`, `garoa/chuvisco`, `nublado`, `nevoeiro/neblina`, `vento` e `ignorado` ficam de fora dessa comparação: não são nem `chuva` nem `sol`. `céu claro` é a condição mais comum e mesmo assim não entra no grupo do sol. A decisão está em `analises/exploracao.qmd`, tomada com janeiro a novembro, antes de abrir dezembro.
 
 O que o repositório entrega é o caminho até essa comparação: coleta, saneamento, o diagnóstico em `analises/diagnostico.qmd`, a exploração em `analises/exploracao.qmd` e o gold em estrela, gravado por `src/model.py`.
 
@@ -94,7 +94,7 @@ Projeto-Ci-ncia-de-Dados/
 │   ├── diagnostico.qmd      # Diagnóstico do dado bruto (Quarto)
 │   └── exploracao.qmd       # Exploração com dezembro de 2025 guardado
 ├── docs/
-│   └── relatorio.qmd        # Reservado para o relatório
+│   └── relatorio.qmd        # Relatório da Etapa 2, com os pontos do retorno
 ├── data/
 │   ├── raw/                 # Bronze — datatran2025.csv e o .meta.json (não versionado)
 │   ├── trusted/             # Silver — acidentes_prf2025.parquet (não versionado)
@@ -206,6 +206,8 @@ Na base bruta de 2025, antes do recorte: 56.181 com vítimas feridas, 11.138 sem
 **Por que Pandera em vez de `assert` solto?** O contrato é código, versionado com o projeto. Falha de linha vai para a quarentena com o nome da checagem. Falha de estrutura aborta e não grava Parquet pela metade.
 
 **Por que guardar a data na trusted?** O gold sai da trusted, não do CSV. A dimensão de data precisa de cada dia do período, e a exploração separa dezembro antes de olhar chuva contra sol. A coluna já vinha no DATATRAN. Ela não entra na comparação da Etapa 1, mas sem ela a Etapa 2 ou relê a fonte ou fica sem calendário.
+
+**Por que `céu claro` não entra no grupo do sol?** A pergunta da Etapa 1 compara `chuva` com `sol`, os rótulos publicados. `céu claro` é o rótulo mais frequente, mas em janeiro a novembro ele não se comporta como `sol`: a taxa de vítimas é 84,55% contra 88,03%, a média de mortos é 0,0838 contra 0,0698, e no CSV bruto 14.581 dessas ocorrências estão em plena noite. `sol` tem 8. Juntar os dois mudaria as três comparações que dezembro vai testar. Na `dim_clima`, `céu claro` fica no grupo `outro`.
 
 **Por que Parquet na trusted e CSV na raw?** O bruto fica no formato em que a PRF publicou, para a coleta continuar idempotente em cima do mesmo arquivo. A trusted é colunar, com tipo preservado (`int8` não volta a virar texto) e compressão. O diagnóstico em Quarto continua lendo o CSV, porque a pergunta dele é sobre o dado bruto.
 

@@ -120,6 +120,9 @@ DIAS = [
 
 
 def grupo_clima(condicao: str) -> str:
+    # céu claro fica em "outro". Em janeiro a novembro ele não se comporta
+    # como sol: a taxa de vítimas e a média de mortos divergem, e o CSV
+    # bruto registra milhares dessas ocorrências em plena noite.
     if condicao == "chuva":
         return "chuva"
     if condicao == "sol":

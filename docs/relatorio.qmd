@@ -1,0 +1,159 @@
+---
+title: "Atividade Prática da Etapa 2: da camada trusted ao gold"
+subtitle: "Acidentes de trânsito da PRF em 2025"
+author:
+  - "Felipe Silva Matos (20231SI0029)"
+  - "Guilherme José Feitosa Silva Nussrala (20231SI0020)"
+  - "Pedro Julius de Sousa Machado (20231SI0010)"
+date: today
+lang: pt-BR
+format:
+  pdf:
+    toc: false
+    number-sections: false
+    geometry: margin=2cm
+  html:
+    toc: true
+    embed-resources: true
+---
+
+Disciplina: Introdução à Ciência de Dados.
+
+Repositório: <https://github.com/felipesmatos/Projeto-Ci-ncia-de-Dados.git>
+
+# 1. A coleta e o que mudou desde a Etapa 1
+
+A coleta analisada é o CSV de acidentes de 2025 agrupados por ocorrência, baixado do portal de dados abertos da PRF. O arquivo tem 72.530 linhas físicas, cabeçalho incluso, e 72.529 registros, de 1º de janeiro a 31 de dezembro, nas 27 UFs. A data da coleta desta pasta está em `data/raw/datatran2025.meta.json`. A trusted ficou com 72.479 registros.
+
+A trusted da Etapa 1 já tinha 72.479 linhas, 49 na quarentena e 1 ocorrência de neve fora das duas. Esses três totais não mudaram. O que mudou está abaixo, cada item com o número de antes e o de depois.
+
+| Mudança | Antes, na Etapa 1 | Depois, nesta etapa |
+|---|---|---|
+| Linhas da trusted | 72.479 | 72.479 |
+| Colunas da trusted | 6 | 7: entrou `data_inversa`, preenchida nas 72.479 linhas e cobrindo 365 dias |
+| Quarentena | 49 | 49 |
+| Neve fora da trusted e da quarentena | 1 | 1 |
+| Granizo no arquivo | o comentário do `transform.py` somava neve e granizo e dizia cinco | 0 granizo e 1 neve |
+| Rótulos distintos de classificação na trusted | 4: a linha imputada gravava `com Vítimas Fatais` | 3: a mesma linha passou a `com vítimas fatais` |
+| Checagens do contrato | 2: mortos ≥ 0 e feridos ≥ 0 | 3: entrou `sem vítimas` implica mortos = 0 e feridos = 0; 0 violações nas 11.138 linhas `sem vítimas` |
+| Metadado ao lado do CSV | 0 arquivo | 1 arquivo, com data e fonte |
+| Falha de download | 2 blocos genéricos de `except Exception` | 4 classes: 403, 429, fonte fora do ar e resposta inesperada |
+| Link da coleta | o script lia a página e descobria o href | link fixo do ZIP de 2025, ano já encerrado |
+| `jupyter` no `pyproject.toml` | ausente | declarado, para o Quarto renderizar o diagnóstico |
+| TODOs do esqueleto no `diagnostico.qmd` | 6: 5 no texto e 1 no código | 0 |
+| `.gitignore` | sem `.env` e sem `data/raw/` | os dois bloqueados; `.env.example` registra que a fonte não exige chave |
+
+A regra de corte dos extremos continuou a mesma: sai quem tem mais de 6 mortos ou mais de 13 feridos. O texto da Etapa 1 falava em menos de 5 recorrências, mas o 6 de mortos tem 3 ocorrências e já ficava na base. O corte não mudou de número; a justificativa passou a bater com a frequência.
+
+# 2. A exploração
+
+A trusted tem `data_inversa`, então a parte guardada é dezembro de 2025. O corte foi o último mês do arquivo, escolhido antes da varredura. Janeiro a novembro somam 65.698 linhas na trusted. Dezembro soma 6.781 e só entra nessa contagem. As views `acidentes`, `base` e `vitimas` excluem o mês guardado.
+
+## Perguntas e expectativas
+
+1. Existem mais acidentes com vítimas na chuva do que no sol? Colunas: `condicao_metereologica`, `classificacao_acidente`. Expectativa: em contagem, o sol tem mais acidentes com vítimas, porque a maior parte dos deslocamentos ocorre com tempo bom. A proporção de acidentes com vítimas deve ser maior na chuva.
+2. O acidente em chuva mata e fere mais do que o acidente em sol? Colunas: `condicao_metereologica`, `mortos`, `feridos`. Expectativa: a média de mortos e a média de feridos por acidente são maiores na chuva do que no sol.
+3. A UF muda a comparação entre chuva e sol? Colunas: `uf`, `condicao_metereologica`, `classificacao_acidente`. Expectativa: a taxa de acidentes com vítimas na chuva supera a do sol na maior parte das UFs, com folga maior no Sul.
+
+Na varredura de janeiro a novembro, a expectativa da pergunta 1 não se confirmou na contagem: a chuva teve 4.697 acidentes com vítimas e o sol, 3.318. A taxa foi 83,46% na chuva e 88,03% no sol. A pergunta 2 se confirmou por pouco: mortos 0,0734 contra 0,0698, feridos 1,213 contra 1,1778. A pergunta 3 não se confirmou: a taxa da chuva ficou maior em 5 das 27 UFs (MG, MT, PE, RN e RR).
+
+## `céu claro` não entra no grupo do sol
+
+`sol` não é o grosso do arquivo. De janeiro a novembro, `céu claro` tem 42.275 ocorrências e `sol` tem 3.769. Mesmo assim, `céu claro` fica fora do grupo do tempo bom.
+
+A PRF publica os dois rótulos separados, e na exploração eles não se comportam igual. A taxa de vítimas é 88,03% no sol e 84,55% no céu claro. A média de mortos é 0,0698 no sol e 0,0838 no céu claro. Em 21 das 27 UFs a taxa do sol fica acima da de céu claro. No CSV bruto, só com os ids de janeiro a novembro da trusted, `sol` está em plena noite em 8 ocorrências; `céu claro` está em plena noite em 14.581 (34,49%). Céu claro à noite não é sol.
+
+Juntar os dois mudaria as três comparações que dezembro vai testar. A taxa da chuva continuaria abaixo da do grupo agregado (83,46% contra 84,84%). A média de mortos da chuva deixaria de ficar acima (0,0734 contra 0,0826). A taxa da chuva superaria a do grupo em 7 UFs, não em 5. Por isso a comparação das hipóteses continua `chuva` contra `sol`, e `céu claro` permanece no grupo `outro` da `dim_clima`.
+
+## Hipóteses a confirmar
+
+A tabela abaixo é a do `analises/exploracao.qmd`. É ela que dezembro vai testar. A contagem absoluta não entra na hipótese 1: a contagem de dezembro depende de quanto choveu no mês, e quem compara o risco é a taxa.
+
+| Pergunta | Visto em janeiro–novembro | Previsão para dezembro de 2025 | O que derruba |
+|---|---|---|---|
+| 1. mais acidentes com vítimas na chuva do que no sol? | chuva 4.697 com vítimas (83,46%); sol 3.318 (88,03%) | A taxa de acidentes com vítimas na chuva não supera a do sol. | A taxa da chuva ficar acima da do sol. |
+| 2. chuva mata e fere mais por acidente? | mortos 0,0734 contra 0,0698; feridos 1,213 contra 1,1778 | A média de mortos e a média de feridos continuam maiores na chuva. | Uma das duas médias na chuva ficar menor ou igual à do sol. |
+| 3. a UF muda a comparação? | a taxa da chuva é maior em 5 de 27 UFs | A taxa da chuva não fica maior que a do sol na maioria das UFs com os dois climas. | A chuva superar o sol em mais da metade dessas UFs. |
+
+# 3. O desenho do modelo
+
+## 3.1 Processo de negócio
+
+Registrar a ocorrência de acidente atendida pela Polícia Rodoviária Federal.
+
+## 3.2 Granularidade
+
+Uma linha por ocorrência de acidente registrada pela PRF, identificada pelo `id` do boletim na `fato_acidente`. Não é uma linha por dia, por UF nem por mês. As perguntas cruzam, no mesmo acidente, a condição meteorológica, a classificação e a UF. Uma tabela já agregada por dia ou por estado impediria recombinar esses filtros. A `fato_clima_mes` existe à parte, para a pergunta mensal, e não substitui a fato da ocorrência.
+
+## 3.3 Dimensões
+
+Cada acidente ocorre num dia, numa UF, sob uma condição meteorológica e com uma classificação. Por isso as quatro dimensões valem para uma ocorrência por linha. `regiao` ficou na `dim_uf`, `grupo` na `dim_clima` e `com_vitimas` na `dim_classificacao`.
+
+- `dim_data`: chave natural `data`, com todos os dias do período, inclusive dia sem acidente. Atributos de filtro e agrupamento: `ano`, `mes`, `trimestre`, `nome_mes` e `dia_semana`.
+- `dim_uf`: chave substituta `uf_sk`. Atributos: `uf` e `regiao`.
+- `dim_clima`: chave substituta `clima_sk`. Atributos: `condicao_metereologica` e `grupo` (`chuva`, `sol` ou `outro`).
+- `dim_classificacao`: chave substituta `classificacao_sk`. Atributos: `classificacao_acidente` e `com_vitimas` (1 para vítimas fatais ou feridas, 0 para sem vítimas).
+
+## 3.4 Medidas
+
+Na `fato_acidente`:
+
+- `mortos`: aditiva. Soma ao longo de data, UF, clima ou classificação.
+- `feridos`: aditiva, pela mesma razão.
+
+Não há taxa gravada na fato. Taxa é razão: soma de taxas conta o mesmo acidente de novo se alguém agregar outra vez.
+
+## 3.5 O que é de outra granularidade
+
+Nas colunas que este modelo usa não há medida de outra granularidade. `mortos` e `feridos` já vêm no arquivo agrupado por ocorrência: cada valor é daquele acidente, e somar a fato não conta o mesmo boletim duas vezes.
+
+`regiao`, `grupo` e `com_vitimas` são atributos de dimensão. Cada acidente tem exatamente uma região, um grupo de clima e uma classificação, então os três valem para o grão de uma ocorrência por linha. Eles não medem uma unidade maior nem menor que o acidente.
+
+O grão maior já está no modelo: a `fato_clima_mes`, uma linha por mês e condição. O grão menor está ao lado do arquivo baixado. A PRF publica também o Documento CSV de Acidentes 2025 (Agrupados por pessoa), uma linha por pessoa envolvida, com a ocorrência repetida. Somar `mortos` nesse arquivo contaria o mesmo acidente várias vezes. Em 2025, as 72.529 ocorrências somam 188.346 pessoas no arquivo por ocorrência. Esse arquivo por pessoa pediria uma fato própria, no grão da pessoa. Como o projeto baixa o arquivo agrupado por ocorrência, o desenho permanece uma linha por acidente.
+
+## 3.6 Fato agregada
+
+- Pergunta: quantos acidentes, acidentes com vítimas, mortos e feridos cada condição meteorológica teve em cada mês.
+- Granularidade: uma linha por ano, mês e condição.
+- Filtros que ficam: ano, mês e condição; `grupo` entra pela junção com `dim_clima`.
+- Chave da linha atômica que se perde: o `id` da ocorrência. Também saem o dia, a UF e a distinção entre vítima fatal e vítima só ferida.
+
+Na carga de 2025 o `model.py` gravou 365 dias, 27 UFs, 8 condições, 3 classificações, 72.479 fatos e 96 linhas na fato mês × clima. A conferência fecha: 61.341 acidentes com vítimas, 5.957 mortos e 82.447 feridos dos dois lados.
+
+## 3.7 Saída do `model.py`
+
+Execução normal:
+
+```text
+dim_data:    365 linhas  ->  data/gold/dim_data.parquet
+dim_uf:     27 linhas  ->  data/gold/dim_uf.parquet
+dim_clima:      8 linhas  ->  data/gold/dim_clima.parquet
+dim_classificacao:      3 linhas  ->  data/gold/dim_classificacao.parquet
+fato_acidente:  72479 linhas  ->  data/gold/fato_acidente.parquet
+fato_clima_mes:     96 linhas  ->  data/gold/fato_clima_mes.parquet
+
+conferência (origem e gold lado a lado)
+na fato_clima_mes, contagem_gold é a soma de qtd_acidentes, não a quantidade de linhas do grão mês x clima
+                    comparacao  contagem_origem  contagem_gold  com_vitimas_origem  com_vitimas_gold  mortos_origem  mortos_gold  feridos_origem  feridos_gold
+       fato_acidente x trusted            72479          72479               61341             61341           5957         5957           82447         82447
+fato_clima_mes x fato_acidente            72479          72479               61341             61341           5957         5957           82447         82447
+```
+
+Execução com uma linha a menos na `dim_uf`, pela linha `tabelas["dim_uf"] = tabelas["dim_uf"].iloc[1:]` antes de `exigir_chaves`. O script parou e o gold anterior permaneceu:
+
+```text
+chave ausente na dimensão, nada foi gravado:
+fato_acidente.uf_sk ausente em dim_uf: 1
+```
+
+# 4. Onde a equipe travou
+
+A maior dificuldade foi escrever as perguntas da exploração e ajustar o código ao retorno da Etapa 1. Os arquivos `.qmd` também travaram, por falha de dependência e por pouca familiaridade com o Quarto. A primeira versão do relatório resumiu as hipóteses sem a previsão das perguntas 2 e 3, e a hipótese 1 ainda falava em contagem absoluta. A versão que dezembro testa é a do `exploracao.qmd`, repetida na seção 2.
+
+# 5. Uso de IA
+
+As LLMs usadas foram o Gemini e o Claude, para brainstorm na elaboração das hipóteses.
+
+Também usamos IA para depurar o código, para gerar a estrutura dos arquivos `.qmd`, que depois preenchemos, para tirar dúvidas sobre eles e para resolver problemas de dependências.
+
+O `diagnostico.qmd` partiu do esqueleto da aula de Nulos e Outliers: perfil, duplicatas, tabela de decisão, tratamento, quarentena e mascaramento. A IA ajudou a preencher esse esqueleto com o dado da PRF e a completar os TODOs depois do retorno da Etapa 1. O `exploracao.qmd` e o `model.py` seguiram os esqueletos das aulas de Exploração e de Star Schema. Os números, o corte de dezembro e as decisões de qualidade foram conferidos no arquivo da PRF.
